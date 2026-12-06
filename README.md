@@ -17,8 +17,9 @@ when resources free up or run out, and keeps the pile of git worktrees they leav
   using the machine, attributed to repos, worktrees and agent sessions.
 - **worktrees**: an inventory of every worktree under your project roots, a registry of who created
   which one, and a cleanup that removes only worktrees it can prove are safe to remove.
-- **shared base**: one always-fresh, read-only copy of `node_modules` / `.venv` per repo that every
-  working copy symlinks, instead of installing its own or borrowing a neighbour's.
+- **shared base**: one always-fresh base per repo with a warm package store; a new working copy gets a
+  real `node_modules` from it in seconds, offline (copy-on-write clones / hard links), instead of
+  downloading its own or borrowing a neighbour's. A symlink mode is there for the rest.
 
 It works as a CLI, as an **MCP server** (tools for the agent) and as **Claude Code hooks** (signals the
 agent receives without asking). The core is Python 3.9+ standard library only.
@@ -40,7 +41,7 @@ flowchart LR
     subgraph core["core (stdlib only)"]
         CAP["capacity<br/>load, RAM, swap, PSI, disk,<br/>top consumers"]
         WT["worktrees<br/>inventory, registry, safe cleanup"]
-        BASE["shared bases<br/>sync, link, read-only, integrity"]
+        BASE["shared bases<br/>sync, offline install or link,<br/>read-only, integrity"]
         PRV["MR/PR providers<br/>gitlab, github"]
     end
     A1 -- "hook events" --> H
@@ -215,7 +216,7 @@ Or in `.mcp.json` / any MCP client config:
 | `worktree_cleanup` | dry run by default; removes only with `apply=true` **and** `confirm=true` |
 | `base_status` | shared bases: commit, prepared, read-only, files changed after sync |
 | `base_sync` | refresh a base; prepare only when hash files changed |
-| `base_link` / `base_unlink` | add / remove base symlinks in a working copy |
+| `base_link` / `base_unlink` | give a working copy the base's dependencies (offline install or symlinks) / remove the symlinks |
 
 Resource `agent-ops://capacity` (JSON) and prompts `before_launching_agents` and
 `clean_up_worktrees`. The server's instructions tell the agent when to call what. The optional
@@ -283,27 +284,80 @@ printed or written.
 
 ## Shared base
 
-One detached worktree per repo, kept at `ref` (default `origin/main`), prepared once, and symlinked
-into every working copy with `agent-ops base link <worktree>`.
+One detached worktree per repo, kept at `ref` (default `origin/main`) and prepared once. Working copies
+get their dependencies from it with `agent-ops base link <worktree>`, in one of two modes.
 
-- `base sync <name>`: fetch, check out, and run `prepare` only when the `hash_files` or the settings
-  changed (under `nice`, with a lock).
+### Install mode (default for pnpm)
+
+The base keeps a warm package store (`store_dir`, default `~/.cache/agent-ops/stores/<name>`); `base
+link` runs an offline install from that store **inside the working copy** and then `link_prepare` there
+(for Nuxt: `nuxi prepare`). `node_modules` and `.nuxt` are real directories in the project, so Vite's
+`server.fs.allow`, vitest, eslint and lint-staged resolve paths as usual, and nothing in the working copy
+can write into the base.
+
+```mermaid
+flowchart LR
+    subgraph sync["base sync (quiet moment, under nice)"]
+        R["origin/main"] --> B["base worktree"]
+        B -- "prepare: pnpm install<br/>store-dir = base store" --> S[("base store<br/>~/.cache/agent-ops/stores/name")]
+    end
+    subgraph link["base link worktree"]
+        W["worktree"] -- "git submodule update --init<br/>(only if not initialised)" --> W
+        S -- "pnpm install --frozen-lockfile --offline<br/>clones / hard links, no network" --> NM["worktree/node_modules<br/>(real dir)"]
+        NM -- "link_prepare: nuxi prepare" --> NX["worktree/.nuxt<br/>(real dir)"]
+    end
+    S -. "package missing" .-> E["error: run base sync<br/>or --allow-online"]
+```
+
+- pnpm: `pnpm install --frozen-lockfile --offline --store-dir <store>`. pnpm clones files from the store
+  where the filesystem can (APFS, btrfs, XFS: copy-on-write) and hard-links them elsewhere (ext4): either
+  way the install takes almost no disk space and no network. The store must be on the same filesystem
+  as the worktrees. (With hard links a file edited inside `node_modules` is the store's file;
+  set `package-import-method=clone-or-copy` in your npmrc if tools patch `node_modules` in place.)
+- npm: `npm ci --offline --cache <store>`; the base fills the cache through `npm_config_cache`.
+- yarn: not supported in install mode (an offline mirror has to be configured in the repo's own
+  `.yarnrc`); set `install_command` or use `mode = "link"`.
+- A package that is not in the store fails with a clear message, never a silent online install: the
+  lockfile is as in the base's ref, so run `base sync <name>`; the branch adds dependencies, so run
+  `base link <wt> --allow-online` (or set `allow_online = true`), which falls back to the registry.
+- `env` of the base (registry tokens as `${VAR}`) applies to the install and to `link_prepare`; values
+  are never printed. Output goes to a log under the state dir, the terminal gets the steps and, on
+  failure, the tail.
+- Symlinks left from link mode are removed first; `base unlink` has nothing to do in this mode (the
+  directories go away together with the worktree).
+- `link_prepare` defaults to `prepare` without the install commands.
+- After an install, `pnpm install` in the working copy without `--store-dir` reports an unexpected store:
+  dependencies come from `base link`, not from a manual install.
+
+### Link mode
+
+`links` from the base are symlinked into the working copy (the only option for `python-venv` and
+`custom`; `mode = "link"` for the others).
+
 - After each sync the linked dirs are made **read-only** (`chmod -R a-w`; the `writable` paths such
   as `node_modules/.cache` stay writable), so a working copy cannot write into the base through its
   symlink. The next sync restores write access first.
 - A fingerprint (directory and file mtimes/sizes down to `integrity_depth`) is taken after each
   sync; `base status`, `base link` and the hooks report "changed after sync: <paths>".
 - `base link` never replaces a real directory, and warns about symlinks into other worktrees.
+- Tools that insist on their dependencies living inside the project root (Vite `server.fs.allow`,
+  eslint flat configs generated into `.nuxt`) break on symlinks: use install mode for them.
+
+### Sync and presets
+
+`base sync <name>`: fetch, check out, and run `prepare` only when the `hash_files` or the settings
+changed (under `nice`, with a lock). Switching a base to install mode (or changing `store_dir`) counts as
+a settings change: the next sync fills the store.
 
 Presets fill `links`, `hash_files` and `prepare`; any key you set wins:
 
-| preset | links | hash_files | prepare |
-| --- | --- | --- | --- |
-| `pnpm` | `node_modules` | `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `.npmrc` | `pnpm install --frozen-lockfile` |
-| `npm` | `node_modules` | `package-lock.json`, `package.json`, `.npmrc` | `npm ci` |
-| `yarn` | `node_modules` | `yarn.lock`, `package.json`, `.yarnrc.yml`, `.yarnrc` | `yarn install --frozen-lockfile` |
-| `python-venv` | `.venv` | `requirements*.txt`, `pyproject.toml`, `uv.lock`, `poetry.lock` | `python3 -m venv .venv` + `pip install -r requirements.txt` |
-| `custom` | `node_modules` | - | - |
+| preset | mode | links | hash_files | prepare |
+| --- | --- | --- | --- | --- |
+| `pnpm` | install | `node_modules` | `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `.npmrc` | `pnpm install --frozen-lockfile` |
+| `npm` | link | `node_modules` | `package-lock.json`, `package.json`, `.npmrc` | `npm ci` |
+| `yarn` | link | `node_modules` | `yarn.lock`, `package.json`, `.yarnrc.yml`, `.yarnrc` | `yarn install --frozen-lockfile` |
+| `python-venv` | link | `.venv` | `requirements*.txt`, `pyproject.toml`, `uv.lock`, `poetry.lock` | `python3 -m venv .venv` + `pip install -r requirements.txt` |
+| `custom` | install if `prepare` uses pnpm, else link | `node_modules` | - | - |
 
 Example for a Nuxt app (pnpm, plus the generated `.nuxt` types):
 
@@ -311,10 +365,12 @@ Example for a Nuxt app (pnpm, plus the generated `.nuxt` types):
 [bases.web]
 preset = "pnpm"
 repo = "~/projects/web"
-links = ["node_modules", ".nuxt"]
+links = ["node_modules", ".nuxt"]          # install mode: checked to exist after base link
 hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc", "nuxt.config.ts"]
 prepare = ["corepack pnpm install --frozen-lockfile", "corepack pnpm exec nuxi prepare"]
+link_prepare = ["corepack pnpm exec nuxi prepare"]   # the default: prepare without the install
 env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGISTRY_TOKEN}"]
+# mode = "install"; store_dir = "~/.cache/agent-ops/stores/web"; allow_online = false   (defaults)
 ```
 
 Secrets stay out of the config: `${VAR}` in `env` is expanded at run time.
@@ -343,7 +399,7 @@ Secrets stay out of the config: `${VAR}` in `env` is expanded at run time.
 | `agent-ops worktrees inventory [--table] [--json] [--no-cache]` | all worktrees, classes, sizes |
 | `agent-ops worktrees register <path> --task T --by WHO` | registry entry |
 | `agent-ops worktrees cleanup [--apply]` | dry run / remove the safe ones |
-| `agent-ops base status [--json]` / `sync <name> [--force]` / `link <wt>` / `unlink <wt>` | shared bases |
+| `agent-ops base status [--json]` / `sync <name> [--force]` / `link <wt> [--allow-online]` / `unlink <wt>` | shared bases |
 | `agent-ops hook <Event>` | Claude Code hook handler (stdin JSON) |
 | `agent-ops install-hooks --print \| --apply \| --remove [--scope user\|project\|local]` | settings.json |
 | `agent-ops mcp` | MCP server on stdio |
@@ -376,8 +432,9 @@ better. Set `[hooks] on_full = "deny"` (and/or `on_overload`) to make it strict.
 `launch_grace_minutes` still count, because their load is not visible yet. `agent-ops capacity`
 shows the raw numbers.
 
-**A tool needs to write into `node_modules`.** Add its cache path to `writable` in the base, point
-it elsewhere with its `*_CACHE_DIR` variable, or set `readonly = false` for that base.
+**A tool needs to write into `node_modules`.** In install mode it is the working copy's own directory.
+In link mode add its cache path to `writable` in the base, point it elsewhere with its `*_CACHE_DIR`
+variable, or set `readonly = false` for that base.
 
 **Why is the inventory slow?** It runs `git status` and `du` over every worktree, under `nice`. MCP
 reuses a scan younger than 15 minutes unless asked for a fresh one.

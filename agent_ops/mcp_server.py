@@ -20,7 +20,10 @@ When to call what:
 - "The laptop is slow" / "who is using the machine": `capacity` and look at `owners` and `top_cpu`.
 - After creating a worktree: `worktree_register` (path, task, by).
 - Need node_modules/.venv in a fresh worktree: `base_status`, then `base_link` (never copy them from a
-  neighbouring worktree). `base_sync` is heavy: only when capacity slots > 0.
+  neighbouring worktree). In install mode it is an offline install from the base's store plus prepare
+  (e.g. nuxi prepare) inside the worktree; when it reports missing packages, `base_sync` (lockfile as in
+  main) or `allow_online=true` (new dependencies in the branch). `base_sync` is heavy: only when
+  capacity slots > 0.
 - "Clean up worktrees": `worktree_cleanup` without apply (dry run), show the human the plan and the
   "decide" list; `apply=true, confirm=true` only after the human said yes.
 Cleanup never uses --force, rechecks every candidate right before removal, keeps symlink donors,
@@ -150,16 +153,19 @@ def build_server():
             return _captured(bases.sync, name, force=force, fetch=fetch)
 
     @mcp.tool()
-    def base_link(worktree: str, base: Optional[str] = None) -> dict[str, Any]:
-        """Symlink the base's links (node_modules, .venv, ...) into a working copy. Real directories
-        are never replaced."""
+    def base_link(worktree: str, base: Optional[str] = None, allow_online: bool = False) -> dict[str, Any]:
+        """Give a working copy the base's dependencies. Install mode: offline install from the base's
+        package store plus the base's link_prepare (e.g. nuxi prepare) inside the working copy; with
+        allow_online packages missing in the store come from the registry. Link mode: symlink the base's
+        links (node_modules, .venv, ...); real directories are never replaced."""
         with _lock:
             _refresh()
-            return _captured(bases.link, worktree, base)
+            return _captured(bases.link, worktree, base, allow_online=allow_online)
 
     @mcp.tool()
     def base_unlink(worktree: str) -> dict[str, Any]:
-        """Remove symlinks that point into a shared base from a working copy (other links stay)."""
+        """Remove symlinks that point into a shared base from a working copy (other links stay). Install
+        mode has nothing to remove: the dependency dirs go away with the worktree."""
         with _lock:
             _refresh()
             return _captured(bases.unlink, worktree)

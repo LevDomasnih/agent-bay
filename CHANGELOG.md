@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Shared base install mode (`mode = "install"`, the default for pnpm): the base fills its own package
+  store (`store_dir`) and `base link` runs an offline install from it inside the working copy
+  (`pnpm install --frozen-lockfile --offline --store-dir`, `npm ci --offline --cache`), initialises
+  missing submodules and runs `link_prepare` (for Nuxt `nuxi prepare`) there. `node_modules` and
+  `.nuxt` become real project dirs: Vite `server.fs.allow`, vitest component tests, eslint and
+  lint-staged work without workarounds, and the base cannot be written to through a symlink.
+- A package missing in the store fails with a hint (`base sync` or `--allow-online`), never a silent
+  online install; `base link --allow-online` / `allow_online = true` / MCP `allow_online`.
+- `base status` shows the mode and whether the store is ready.
+
+### Changed
+- Bases with the `pnpm` preset (or pnpm in `prepare`) now default to install mode; set
+  `mode = "link"` to keep symlinks. The first sync after the switch fills the store.
+- `base unlink` on an install-mode base only reports that there is nothing to unlink.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

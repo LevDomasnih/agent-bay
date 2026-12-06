@@ -21,7 +21,8 @@ $A worktrees cleanup             # DRY RUN: what would go, how many GB, the "to 
 $A worktrees cleanup --apply     # only after an explicit "yes" from the owner/coordinator
 $A base status                   # shared bases: commit, prepared, read-only, changed after sync?
 $A base sync <name>              # refresh a base; prepare (install) only if lockfile/config changed
-$A base link <worktree>          # symlink node_modules/.venv/... from the base; base unlink removes them
+$A base link <worktree>          # install mode: offline install from the base's store + prepare in the
+                                 # worktree (--allow-online for new deps); link mode: symlinks
 ```
 
 ## When to use what

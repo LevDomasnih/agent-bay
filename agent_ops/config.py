@@ -93,7 +93,21 @@ BASE_DEFAULTS = {
     # Paths (relative to the base) that stay writable inside read-only links: tool caches.
     "writable": ["node_modules/.cache", "node_modules/.vite", "node_modules/.vitest"],
     "integrity_depth": 2,                 # directory depth of each link in the post-sync fingerprint
+    # How `base link` provides the dependencies:
+    #   link    - symlink `links` from the base into the working copy;
+    #   install - the base keeps a warm package store; the working copy gets a real offline install from
+    #             it (copy-on-write clones / hard links, no network) and runs `link_prepare` itself.
+    # Empty = install for pnpm, link otherwise.
+    "mode": "",
+    "package_manager": "",                # pnpm | npm | yarn; empty = from the preset or the prepare commands
+    "store_dir": "",                      # install mode: store/cache the base fills; default <cache>/stores/<name>
+    "install_command": "",                # install mode: own install command; {store} = the store dir
+    "link_prepare": None,                 # install mode: commands run in the working copy after the install;
+                                          # None = `prepare` without the install commands
+    "allow_online": False,                # install mode: fall back to the registry for packages not in the store
 }
+MODES = ("link", "install")
+PACKAGE_MANAGERS = ("pnpm", "npm", "yarn")
 # Presets fill links/hash_files/prepare; any key set in [bases.<name>] wins over the preset.
 PRESETS = {
     "custom": {},
@@ -244,6 +258,18 @@ def base_settings(name, b, warn=None):
         if k in BASE_DEFAULTS:
             out[k] = v
     out["preset"] = preset
+    pm = out["package_manager"] or (preset if preset in PACKAGE_MANAGERS else "")
+    if not pm:
+        for c in out["prepare"]:
+            m = re.search(r"\b(pnpm|npm|yarn)\b", c)
+            if m:
+                pm = m.group(1)
+                break
+    out["package_manager"] = pm
+    if out["mode"] not in MODES:
+        if out["mode"] and warn:
+            warn(f"bases.{name}.mode: unknown mode {out['mode']!r} (known: {', '.join(MODES)})")
+        out["mode"] = "install" if pm == "pnpm" else "link"
     return out
 
 
@@ -343,6 +369,7 @@ class Settings:
             b = dict(b)
             b["dir"] = str(_abs(b["dir"] or f"{CACHE_DIR}/bases/{n}"))
             b["repo"] = str(_abs(b["repo"])) if b["repo"] else ""
+            b["store_dir"] = str(_abs(b["store_dir"] or f"{CACHE_DIR}/stores/{n}"))
             self.bases[n] = b
         self.base_dirs = {os.path.realpath(b["dir"]): n for n, b in self.bases.items()}
         # Only these locations are probed (git status, du, stat). Worktrees elsewhere, e.g. in

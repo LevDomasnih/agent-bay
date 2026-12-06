@@ -110,6 +110,21 @@ EN = {
                          " written to through the link. Replace it with base link or remove it",
     "base.tampered": "base {name} changed after sync ({n} paths: {paths}); restore: agent-ops base sync {name} --force",
     "base.locked_yes": "read-only", "base.locked_no": "writable",
+    "base.install_unsupported": "install mode is not supported for package manager {pm!r} (bases.{name}): set"
+                                " bases.{name}.install_command or mode = \"link\"",
+    "base.store_not_ready": "the store of base {name} is not filled yet ({store}): first agent-ops base sync {name}"
+                            " (in a quiet moment, capacity > 0)",
+    "base.install_unlinked": "  {x}: removed the old symlink into the base (link mode)",
+    "base.installing": "offline install from the store of base {name} ({store}); full output: {log}",
+    "base.step_done": "  done in {s} s",
+    "base.offline_miss": "the store of base {name} lacks packages from this lockfile, nothing was fetched from the"
+                         " network. Lockfile as in the base's ref: agent-ops base sync {name}, then retry. New"
+                         " dependencies in this branch: base link --allow-online (or bases.{name}.allow_online = true)",
+    "base.install_missing": "warning: after the install the working copy still has no {names}",
+    "base.installed": "dependencies installed in {wt} in {s} s (real dirs, the base is not linked)",
+    "base.unlink_install": "base {name} works in install mode: node_modules and the rest are real dirs of this"
+                           " working copy; nothing to unlink, they go away together with the worktree",
+    "base.mode": "mode {mode}",
     "hook.sig.tampered": "agent-ops: shared base changed after its sync: {items}. Working copies linked to it may see"
                          " foreign files; nothing should write through base symlinks. Restore: agent-ops base sync"
                          " <name> --force.",
@@ -255,6 +270,21 @@ RU = {
     "base.tampered": "база {name} изменена после sync ({n} путей: {paths}); восстановить:"
                      " agent-ops base sync {name} --force",
     "base.locked_yes": "только чтение", "base.locked_no": "запись разрешена",
+    "base.install_unsupported": "режим install не поддерживается для менеджера пакетов {pm!r} (bases.{name}):"
+                                " задай bases.{name}.install_command или mode = \"link\"",
+    "base.store_not_ready": "store базы {name} ещё не наполнен ({store}): сначала agent-ops base sync {name}"
+                            " (в спокойный момент, capacity > 0)",
+    "base.install_unlinked": "  {x}: снят старый симлинк на базу (режим link)",
+    "base.installing": "установка офлайн из store базы {name} ({store}); полный вывод: {log}",
+    "base.step_done": "  готово за {s} с",
+    "base.offline_miss": "в store базы {name} нет пакетов из этого lockfile, из сети ничего не качалось. Lockfile как"
+                         " в ref базы: agent-ops base sync {name} и повтори. В ветке новые зависимости:"
+                         " base link --allow-online (или bases.{name}.allow_online = true)",
+    "base.install_missing": "внимание: после установки в рабочей копии всё ещё нет {names}",
+    "base.installed": "зависимости установлены в {wt} за {s} с (настоящие каталоги, база не подключена ссылками)",
+    "base.unlink_install": "база {name} в режиме install: node_modules и прочее — настоящие каталоги этой рабочей"
+                           " копии; снимать нечего, они уйдут вместе с worktree",
+    "base.mode": "режим {mode}",
     "hook.sig.tampered": "agent-ops: общая база изменена после sync: {items}. Подключённые к ней рабочие копии могут"
                          " видеть чужие файлы; через симлинки базы ничего писать нельзя. Восстановить:"
                          " agent-ops base sync <имя> --force.",

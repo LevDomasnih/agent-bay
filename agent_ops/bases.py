@@ -1,12 +1,21 @@
-"""Shared bases: one always-fresh detached worktree per repo whose dependency dirs (node_modules, .venv,
-build caches, ...) working copies symlink instead of installing their own or borrowing a neighbour's."""
+"""Shared bases: one always-fresh detached worktree per repo that working copies take their dependencies
+from instead of installing their own from the network or borrowing a neighbour's.
+
+Two modes (bases.<name>.mode):
+  link     working copies symlink the base's dependency dirs (node_modules, .venv, build caches, ...);
+  install  the base keeps a warm package store; `base link` runs an offline install from that store in
+           the working copy (copy-on-write clones or hard links, no network) and then `link_prepare`
+           there, so node_modules/.nuxt are real directories inside the project and the base cannot be
+           written to through them."""
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 from agent_ops import config
@@ -43,8 +52,11 @@ def base_hash(b, d):
     """Changes when the prepare settings or a hash file change. The prepare list is hashed under the
     key "commands" (its name in config version 1) so that existing bases stay valid after migration."""
     h = hashlib.sha256()
-    h.update(json.dumps({"commands": b["prepare"], "links": b["links"], "hash_files": b["hash_files"],
-                         "env": b["env"], "submodules": b["submodules"]}, sort_keys=True).encode())
+    key = {"commands": b["prepare"], "links": b["links"], "hash_files": b["hash_files"],
+           "env": b["env"], "submodules": b["submodules"]}
+    if b.get("mode") == "install":   # a new store must be filled: link-mode bases keep their old hash
+        key["store"] = b["store_dir"]
+    h.update(json.dumps(key, sort_keys=True).encode())
     for f in b["hash_files"]:
         h.update(f"\0{f}\0".encode())
         try:
@@ -54,6 +66,34 @@ def base_hash(b, d):
     if b["submodules"] and (Path(d) / ".gitmodules").exists():
         h.update(git(d, "submodule", "status", "--recursive")[1].encode())
     return h.hexdigest()
+
+
+def build_env(name, b, err, extra=None):
+    """os.environ + bases.<name>.env with ${VAR} expanded (values are never printed) + `extra`."""
+    env = dict(os.environ)
+    for kv in b["env"]:
+        k, _, v = kv.partition("=")
+        v = os.path.expandvars(v)  # "${TOKEN}" references keep secrets out of the config
+        if "$" in v:
+            err(t("base.env_unexpanded", name=name, key=k))
+        env[k] = v
+    env.update(extra or {})
+    return env
+
+
+def store_env(b):
+    """Environment that points the package manager of an install-mode base at the base's store."""
+    if b.get("mode") != "install":
+        return {}
+    s = b["store_dir"]
+    if b["package_manager"] == "pnpm":
+        # confirm-modules-purge=false: a node_modules made with another store is reinstalled without a
+        # TTY prompt (it belongs to this checkout, the store stays).
+        return {"npm_config_store_dir": s, "pnpm_config_store_dir": s,
+                "npm_config_confirm_modules_purge": "false", "pnpm_config_confirm_modules_purge": "false"}
+    if b["package_manager"] == "npm":
+        return {"npm_config_cache": s}
+    return {}
 
 
 def run_logged(cmd, cwd, env, log, echo):
@@ -288,13 +328,9 @@ def _sync(name, b, force, fetch, out, err):
                else t("base.why_missing", names=", ".join(missing_links)) if missing_links
                else t("base.why_changed"))
         out(t("base.preparing", why=why, n=len(b["prepare"])))
-        env = dict(os.environ)
-        for kv in b["env"]:
-            k, _, v = kv.partition("=")
-            v = os.path.expandvars(v)  # "${TOKEN}" references keep secrets out of the config
-            if "$" in v:
-                err(t("base.env_unexpanded", name=name, key=k))
-            env[k] = v
+        env = build_env(name, b, err, store_env(b))
+        if b["mode"] == "install":
+            Path(b["store_dir"]).mkdir(parents=True, exist_ok=True)
         with open(state_path(name, "log"), "w") as log:
             for c in b["prepare"]:
                 out(f"$ {c}")
@@ -307,6 +343,8 @@ def _sync(name, b, force, fetch, out, err):
         ran = True
     state.update(ok=True, prepared=ran or prev.get("prepared", False),
                  prepared_at=state["synced"] if ran else prev.get("prepared_at"))
+    if b["mode"] == "install":   # the store this base filled; `base link` installs only from it
+        state["store"] = b["store_dir"] if ran else prev.get("store")
     state_path(name, "json").write_text(json.dumps(state, indent=1))
     missing = [x for x in b["links"] if not os.path.lexists(os.path.join(d, x))]
     out(t("base.synced", name=name, dir=tilde(d), ref=ref, sha=sha[:10],
@@ -355,7 +393,7 @@ def foreign_links(wt):
     return res
 
 
-def link(worktree, name=None, out=_out, err=_err):
+def link(worktree, name=None, allow_online=False, out=_out, err=_err):
     wt = os.path.realpath(os.path.expanduser(worktree))
     if not os.path.isdir(wt):
         err(t("err.no_dir", path=wt))
@@ -369,6 +407,12 @@ def link(worktree, name=None, out=_out, err=_err):
         return 2
     for ln, tgt, root in foreign_links(wt):
         err(t("base.foreign_link", link=os.path.relpath(ln, wt), target=tilde(tgt), root=tilde(root)))
+    if b["mode"] == "install":
+        return install(name, b, wt, allow_online or b["allow_online"], out, err)
+    return _symlink(name, b, d, wt, out, err)
+
+
+def _symlink(name, b, d, wt, out, err):
     bad = integrity(name, b)
     if bad["changed_count"]:
         err(t("base.tampered", name=name, n=bad["changed_count"], paths=", ".join(bad["changed"][:5])))
@@ -398,8 +442,103 @@ def link(worktree, name=None, out=_out, err=_err):
     return rc
 
 
+# --------------------------------------------------------------------------------------------
+# install mode
+# --------------------------------------------------------------------------------------------
+# Output of a strict offline install that misses a package in the store.
+OFFLINE_MISS = {"pnpm": ("ERR_PNPM_NO_OFFLINE_TARBALL", "ERR_PNPM_NO_OFFLINE_META", "ERR_PNPM_NO_OFFLINE"),
+                "npm": ("ENOTCACHED",)}
+_INSTALL_CMD = re.compile(r"(^|[\s;&|(])(corepack\s+)?(pnpm|npm|yarn)\s+(install|i|ci|add)(\s|$)")
+
+
+def install_command(b, online):
+    """Shell command that installs a working copy from the base's store, or None if unsupported."""
+    store = q(b["store_dir"])
+    if b["install_command"]:
+        return b["install_command"].replace("{store}", store)
+    pm = b["package_manager"]
+    if pm == "pnpm":
+        runner = "corepack pnpm" if any(re.search(r"\bcorepack\s+pnpm\b", c) for c in b["prepare"]) else "pnpm"
+        return f"{runner} install --frozen-lockfile {'--prefer-offline' if online else '--offline'} --store-dir {store}"
+    if pm == "npm":
+        return f"npm ci {'--prefer-offline' if online else '--offline'} --cache {store} --no-audit --no-fund"
+    return None   # yarn: offline needs a mirror configured in the repo's own .yarnrc
+
+
+def link_prepare(b):
+    """Commands run in the working copy after the install: `link_prepare`, else `prepare` without installs."""
+    if b["link_prepare"] is not None:
+        return list(b["link_prepare"])
+    return [c for c in b["prepare"] if not _INSTALL_CMD.search(c)]
+
+
+def _log_path(name, wt):
+    h = hashlib.sha1(wt.encode()).hexdigest()[:10]
+    return state_path(name, f"install-{h}.log")
+
+
+def install(name, b, wt, online, out=_out, err=_err):
+    """Install mode of `base link`: real dependency dirs in the working copy from the base's store."""
+    cmd = install_command(b, online)
+    if not cmd:
+        err(t("base.install_unsupported", pm=b["package_manager"] or "?", name=name))
+        return 2
+    try:
+        st = json.loads(state_path(name, "json").read_text())
+    except (OSError, ValueError):
+        st = {}
+    if not b["install_command"] and not online and (st.get("store") != b["store_dir"]
+                                                   or not os.path.isdir(b["store_dir"])):
+        err(t("base.store_not_ready", name=name, store=tilde(b["store_dir"])))
+        return 1
+    for x in b["links"]:   # symlinks left from link mode: the install would write through them
+        dst = os.path.join(wt, x)
+        if os.path.islink(dst) and base_of_path(link_target(dst) or ""):
+            os.unlink(dst)
+            out(t("base.install_unlinked", x=x))
+    log_file = _log_path(name, wt)
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    env = build_env(name, b, err, store_env(b))
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    out(t("base.installing", name=name, store=tilde(b["store_dir"]), log=tilde(log_file)))
+    with open(log_file, "w") as log:
+        steps = []
+        if b["submodules"] and (Path(wt) / ".gitmodules").exists():
+            rc, sub = git(wt, "submodule", "status", "--recursive")
+            if any(ln.startswith("-") for ln in sub.splitlines()):
+                steps.append("git submodule update --init --recursive")
+        steps += [cmd] + link_prepare(b)
+        for c in steps:
+            out(f"$ {c}")
+            tail = deque(maxlen=40)
+            t1 = time.time()
+            rc = run_logged(c, wt, env, log, tail.append)
+            if rc != 0:
+                text = "\n".join(tail)
+                if c == cmd and not online and any(code in text for code in OFFLINE_MISS.get(b["package_manager"], ())):
+                    err(t("base.offline_miss", name=name))
+                else:
+                    err(t("base.cmd_failed", rc=rc, cmd=c, log=tilde(log_file)))
+                for ln in list(tail)[-15:]:
+                    err("    " + ln)
+                return 1
+            out(t("base.step_done", s=f"{time.time() - t1:.0f}"))
+    missing = [x for x in b["links"] if not os.path.lexists(os.path.join(wt, x))]
+    if missing:
+        err(t("base.install_missing", names=", ".join(missing)))
+    for x in b["links"]:
+        if os.path.lexists(os.path.join(wt, x)) and git(wt, "check-ignore", "-q", x)[0] != 0:
+            err(t("base.link_not_ignored", x=x))
+    out(t("base.installed", wt=tilde(wt), s=f"{time.time() - t0:.0f}"))
+    return 0
+
+
 def unlink(worktree, out=_out, err=_err):
     wt = os.path.realpath(os.path.expanduser(worktree))
+    name, b = for_worktree(wt, None, lambda m: None) if os.path.isdir(wt) else (None, None)
+    if b and b["mode"] == "install":
+        out(t("base.unlink_install", name=name))
     names = {x for b in config.get().bases.values() for x in b["links"]}
     n = 0
     for x in sorted(names):
@@ -413,8 +552,8 @@ def unlink(worktree, out=_out, err=_err):
 
 
 def status():
-    """[{name, dir, preset, head, ref, ref_sha, up_to_date, synced, prepared_at, ok, links, readonly, locked,
-    integrity}]"""
+    """[{name, dir, preset, mode, store_dir, store_ready, head, ref, ref_sha, up_to_date, synced, prepared_at,
+    ok, links, readonly, locked, integrity}]"""
     res = []
     for n, b in sorted(config.get().bases.items()):
         try:
@@ -424,7 +563,10 @@ def status():
         cur = git(b["dir"], "rev-parse", "HEAD")[1].strip() if os.path.isdir(b["dir"]) else ""
         tip = git(b["repo"], "rev-parse", "--verify", "-q", b["ref"])[1].strip() if b["repo"] else ""
         exists = os.path.isdir(b["dir"])
-        res.append({"name": n, "dir": b["dir"], "repo": b["repo"], "preset": b["preset"], "head": cur or None,
+        res.append({"name": n, "dir": b["dir"], "repo": b["repo"], "preset": b["preset"], "mode": b["mode"],
+                    "store_dir": b["store_dir"] if b["mode"] == "install" else None,
+                    "store_ready": b["mode"] == "install" and st.get("store") == b["store_dir"]
+                    and os.path.isdir(b["store_dir"]), "head": cur or None,
                     "ref": b["ref"], "ref_sha": tip or None, "up_to_date": bool(cur and cur == tip),
                     "synced": st.get("synced"), "prepared_at": st.get("prepared_at"), "ok": bool(st.get("ok")),
                     "links": b["links"], "readonly": b["readonly"], "locked": exists and is_locked(b, b["dir"]),

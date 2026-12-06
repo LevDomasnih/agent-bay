@@ -17,8 +17,9 @@ agent-ops говорит агентам, сколько ещё их помест
   плюс *кто* грузит машину: по репо, worktree и сессиям агентов.
 - **worktrees** — опись всех worktree в корнях проектов, реестр «кто какой создал» и уборка, которая
   удаляет только те worktree, безопасность удаления которых доказана.
-- **общая база** — одна всегда свежая копия `node_modules` / `.venv` на репо, только для чтения;
-  рабочие копии подключают её симлинком, а не ставят зависимости сами и не берут у соседей.
+- **общая база** — одна всегда свежая база на репо с прогретым store пакетов; новая рабочая копия
+  получает из него настоящий `node_modules` за секунды и без сети (копирование при записи / жёсткие
+  ссылки), а не качает зависимости сама и не берёт у соседей. Для остального есть режим симлинков.
 
 Работает как CLI, как **MCP-сервер** (инструменты для агента) и как **hooks Claude Code** (сигналы,
 которые агент получает, не спрашивая). Ядро — только стандартная библиотека Python 3.9+.
@@ -40,7 +41,7 @@ flowchart LR
     subgraph core["ядро (только stdlib)"]
         CAP["capacity<br/>load, RAM, своп, PSI, диск,<br/>кто грузит"]
         WT["worktrees<br/>опись, реестр, безопасная уборка"]
-        BASE["общие базы<br/>sync, link, только чтение, целостность"]
+        BASE["общие базы<br/>sync, офлайн-установка или ссылки,<br/>только чтение, целостность"]
         PRV["провайдеры MR/PR<br/>gitlab, github"]
     end
     A1 -- "события hooks" --> H
@@ -197,7 +198,7 @@ claude mcp add agent-ops -- agent-ops mcp                                       
 | `worktree_cleanup` | по умолчанию сухой прогон; удаляет только при `apply=true` **и** `confirm=true` |
 | `base_status` | общие базы: коммит, подготовка, только чтение, изменения после sync |
 | `base_sync` | обновить базу; подготовка — только если сменились hash-файлы |
-| `base_link` / `base_unlink` | поставить / снять симлинки базы в рабочей копии |
+| `base_link` / `base_unlink` | дать рабочей копии зависимости базы (офлайн-установка или симлинки) / снять симлинки |
 
 Ресурс `agent-ops://capacity` (JSON) и подсказки `before_launching_agents`, `clean_up_worktrees`.
 В инструкциях сервера описано, когда что вызывать. Необязательная зависимость — официальный SDK
@@ -265,29 +266,83 @@ Remote сопоставляется по хосту (`aliases` — для ssh-а
 
 ## Общая база
 
-Один detached worktree на репо на `ref` (по умолчанию `origin/main`), подготовленный один раз и
-подключённый в каждую рабочую копию через `agent-ops base link <worktree>`.
+Один detached worktree на репо на `ref` (по умолчанию `origin/main`), подготовленный один раз. Рабочие
+копии получают из него зависимости командой `agent-ops base link <worktree>` в одном из двух режимов.
 
-- `base sync <имя>` — fetch, checkout и `prepare` только если поменялись `hash_files` или настройки
-  (под `nice`, с блокировкой).
+### Режим install (по умолчанию для pnpm)
+
+База держит прогретый store пакетов (`store_dir`, по умолчанию `~/.cache/agent-ops/stores/<имя>`);
+`base link` делает офлайн-установку из него **внутри рабочей копии** и затем запускает там
+`link_prepare` (для Nuxt — `nuxi prepare`). `node_modules` и `.nuxt` — настоящие каталоги внутри
+проекта: `server.fs.allow` у Vite, vitest, eslint и lint-staged разрешают пути как обычно, а записать в
+базу из рабочей копии нечем.
+
+```mermaid
+flowchart LR
+    subgraph sync["base sync (в спокойный момент, под nice)"]
+        R["origin/main"] --> B["worktree базы"]
+        B -- "prepare: pnpm install<br/>store-dir = store базы" --> S[("store базы<br/>~/.cache/agent-ops/stores/имя")]
+    end
+    subgraph link["base link worktree"]
+        W["worktree"] -- "git submodule update --init<br/>(только если не инициализированы)" --> W
+        S -- "pnpm install --frozen-lockfile --offline<br/>клоны / жёсткие ссылки, без сети" --> NM["worktree/node_modules<br/>(настоящий каталог)"]
+        NM -- "link_prepare: nuxi prepare" --> NX["worktree/.nuxt<br/>(настоящий каталог)"]
+    end
+    S -. "пакета нет" .-> E["ошибка: base sync<br/>или --allow-online"]
+```
+
+- pnpm: `pnpm install --frozen-lockfile --offline --store-dir <store>`. Где файловая система умеет
+  (APFS, btrfs, XFS), pnpm клонирует файлы из store с копированием при записи, иначе (ext4) ставит
+  жёсткие ссылки: место почти не тратится, сеть не нужна. Store должен быть на той же файловой
+  системе, что и worktree.
+- npm: `npm ci --offline --cache <store>`; база наполняет кэш через `npm_config_cache`.
+- yarn: в режиме install не поддерживается (офлайн-зеркало настраивается в `.yarnrc` самого репо);
+  задайте `install_command` или `mode = "link"`.
+- Пакета нет в store — понятная ошибка, а не тихая установка из сети: lockfile как в ref базы —
+  `base sync <имя>`; в ветке новые зависимости — `base link <wt> --allow-online` (или
+  `allow_online = true`), тогда недостающее берётся из реестра.
+- `env` базы (токен реестра через `${VAR}`) действует и на установку, и на `link_prepare`; значения не
+  печатаются. Полный вывод — в лог в каталоге состояния, в терминал — шаги и хвост при ошибке.
+- Симлинки, оставшиеся от режима link, снимаются первыми; `base unlink` в этом режиме ничего не
+  удаляет (каталоги уйдут вместе с worktree).
+- `link_prepare` по умолчанию — `prepare` без команд установки.
+- После установки `pnpm install` в рабочей копии без `--store-dir` сообщит о чужом store: зависимости
+  ставит `base link`, а не ручная установка.
+
+### Режим link
+
+`links` базы подключаются в рабочую копию симлинками (единственный вариант для `python-venv` и
+`custom` без pnpm; для остальных — `mode = "link"`).
+
 - После каждого sync подключаемые каталоги становятся **только для чтения** (`chmod -R a-w`; пути из
   `writable`, например `node_modules/.cache`, остаются записываемыми), так что рабочая копия не может
   записать в базу через симлинк. Следующий sync сначала возвращает права.
 - После sync снимается отпечаток (mtime/размеры каталогов и файлов до глубины `integrity_depth`);
   `base status`, `base link` и hooks сообщают «база изменена после sync: <пути>».
 - `base link` никогда не заменяет настоящий каталог и предупреждает о симлинках в чужие worktree.
+- Инструменты, которым нужны зависимости внутри корня проекта (`server.fs.allow` у Vite, конфиг eslint,
+  сгенерированный в `.nuxt`), на симлинках ломаются — для них режим install.
 
-Пресеты заполняют `links`, `hash_files` и `prepare`; заданные вами ключи важнее — см. таблицу в
-[английском README](README.md#shared-base). Пример для Nuxt (pnpm плюс сгенерированные типы `.nuxt`):
+### Sync и пресеты
+
+`base sync <имя>` — fetch, checkout и `prepare` только если поменялись `hash_files` или настройки
+(под `nice`, с блокировкой). Перевод базы в режим install (или смена `store_dir`) — смена настроек:
+следующий sync наполнит store.
+
+Пресеты заполняют `links`, `hash_files` и `prepare` (и задают режим); заданные вами ключи важнее — см.
+таблицу в [английском README](README.md#sync-and-presets). Пример для Nuxt (pnpm плюс
+сгенерированные типы `.nuxt`):
 
 ```toml
 [bases.web]
 preset = "pnpm"
 repo = "~/projects/web"
-links = ["node_modules", ".nuxt"]
+links = ["node_modules", ".nuxt"]          # режим install: проверяется, что появились после base link
 hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc", "nuxt.config.ts"]
 prepare = ["corepack pnpm install --frozen-lockfile", "corepack pnpm exec nuxi prepare"]
+link_prepare = ["corepack pnpm exec nuxi prepare"]   # так и по умолчанию: prepare без установки
 env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGISTRY_TOKEN}"]
+# mode = "install"; store_dir = "~/.cache/agent-ops/stores/web"; allow_online = false   (умолчания)
 ```
 
 Секреты в конфиг не попадают: `${VAR}` в `env` раскрывается при запуске.
@@ -318,7 +373,7 @@ env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGIST
 | `agent-ops worktrees inventory [--table] [--json] [--no-cache]` | все worktree, классы, размеры |
 | `agent-ops worktrees register <путь> --task T --by КТО` | запись в реестр |
 | `agent-ops worktrees cleanup [--apply]` | сухой прогон / удалить безопасные |
-| `agent-ops base status [--json]` / `sync <имя> [--force]` / `link <wt>` / `unlink <wt>` | общие базы |
+| `agent-ops base status [--json]` / `sync <имя> [--force]` / `link <wt> [--allow-online]` / `unlink <wt>` | общие базы |
 | `agent-ops hook <Event>` | обработчик hooks Claude Code (JSON в stdin) |
 | `agent-ops install-hooks --print \| --apply \| --remove [--scope user\|project\|local]` | settings.json |
 | `agent-ops mcp` | MCP-сервер на stdio |
@@ -350,8 +405,9 @@ env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGIST
 **Hook говорит «0 мест», а машина простаивает.** Агенты, запущенные за последние
 `launch_grace_minutes`, ещё считаются: их нагрузка пока не видна. Сырые цифры — `agent-ops capacity`.
 
-**Инструменту нужно писать в `node_modules`.** Добавьте путь его кэша в `writable` базы, перенаправьте
-кэш переменной `*_CACHE_DIR` или поставьте `readonly = false` для этой базы.
+**Инструменту нужно писать в `node_modules`.** В режиме install это собственный каталог рабочей копии.
+В режиме link добавьте путь его кэша в `writable` базы, перенаправьте кэш переменной `*_CACHE_DIR` или
+поставьте `readonly = false` для этой базы.
 
 **Почему опись медленная?** Она запускает `git status` и `du` по каждому worktree, под `nice`. MCP
 переиспользует скан моложе 15 минут, если не попросить свежий.

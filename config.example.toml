@@ -99,3 +99,13 @@ http_workers = 8
 # readonly = true                              # chmod -R a-w the links after each sync
 # writable = ["node_modules/.cache", "node_modules/.vite", "node_modules/.vitest"]
 # integrity_depth = 2                          # directory depth recorded in the post-sync fingerprint
+# mode = "install"                             # install (default for pnpm) | link (default otherwise)
+#   install: the base fills store_dir; `base link` = offline install from it inside the working copy
+#   (`pnpm install --frozen-lockfile --offline --store-dir <store>`, or `npm ci --offline --cache <store>`)
+#   and then link_prepare there; node_modules/.nuxt are real dirs. yarn: set install_command.
+#   link: `base link` symlinks `links` from the base (read-only, see above).
+# store_dir = "~/.cache/agent-ops/stores/web"  # default; same filesystem as the worktrees
+# link_prepare = ["pnpm exec nuxi prepare"]    # default: prepare without the install commands
+# install_command = ""                         # own install command; {store} = the store dir
+# allow_online = false                         # true: packages missing in the store come from the registry
+# package_manager = ""                         # pnpm | npm | yarn; default from preset / prepare commands

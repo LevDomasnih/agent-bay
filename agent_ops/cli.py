@@ -149,7 +149,7 @@ def cmd_base_sync(a):
 
 def cmd_base_link(a):
     from agent_ops import bases
-    return bases.link(a.worktree, a.base)
+    return bases.link(a.worktree, a.base, allow_online=a.allow_online)
 
 
 def cmd_base_unlink(a):
@@ -172,7 +172,10 @@ def cmd_base_status(a):
         print(t("base.status_line", name=b["name"], dir=tilde(b["dir"]), head=(b["head"] or "-")[:10],
                 ref=b["ref"], tip=(b["ref_sha"] or "-")[:10], synced=b["synced"] or "-",
                 prepared=b["prepared_at"] or "-", ok="ok" if b["ok"] else t("base.not_ready"),
-                links=", ".join(b["links"])) + "  " + (t("base.locked_yes") if b["locked"] else t("base.locked_no")))
+                links=", ".join(b["links"])) + "  " + (t("base.locked_yes") if b["locked"] else t("base.locked_no"))
+              + "  " + t("base.mode", mode=b["mode"]))
+        if b["mode"] == "install":
+            print("  store: " + tilde(b["store_dir"]) + ("" if b["store_ready"] else "  " + t("base.not_ready")))
         i = b["integrity"]
         if i["changed_count"]:
             print("  ! " + t("base.tampered", name=b["name"], n=i["changed_count"], paths=", ".join(i["changed"][:5])))
@@ -281,11 +284,14 @@ def parser():
     x.add_argument("--force", action="store_true", help="run prepare in any case")
     x.add_argument("--no-fetch", action="store_true")
     x.set_defaults(fn=cmd_base_sync)
-    x = bs.add_parser("link", help="symlink the base's links into a working copy")
+    x = bs.add_parser("link", help="give a working copy the base's dependencies: offline install from the base's"
+                                   " store (mode install) or symlinks (mode link)")
     x.add_argument("worktree")
     x.add_argument("--base", help="base name when it cannot be derived from the repo")
+    x.add_argument("--allow-online", action="store_true",
+                   help="install mode: fetch packages missing in the store from the registry")
     x.set_defaults(fn=cmd_base_link)
-    x = bs.add_parser("unlink", help="remove symlinks into bases from a working copy")
+    x = bs.add_parser("unlink", help="remove symlinks into bases from a working copy (install mode: nothing to do)")
     x.add_argument("worktree")
     x.set_defaults(fn=cmd_base_unlink)
     x = bs.add_parser("status")
