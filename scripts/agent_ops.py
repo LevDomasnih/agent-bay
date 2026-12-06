@@ -6,6 +6,8 @@ Subcommands:
   worktrees inventory [--json]      table of all worktrees with MR state, sizes, classes
   worktrees register <path> --task ABC-123 --by <who>
   worktrees cleanup [--apply]       dry run by default; --apply removes only safe worktrees
+  base sync <name> | link <worktree> | unlink <worktree> | status
+                                    shared per-repo base for node_modules/.nuxt/...
 
 Standard library only. Settings: ~/.config/agent-ops/config.toml (or $AGENT_OPS_CONFIG) and
 AGENT_OPS_<SECTION>_<KEY> environment variables. The GitLab token (GITLAB_TOKEN or macOS
@@ -20,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -35,9 +38,12 @@ DEFAULTS = {
         "roots": ["~/projects"],          # scanned for git clones (depth 4)
         "extra_probe_paths": ["/tmp", "/private/tmp", "/private/var/folders"],
         "marker": "-wt-",                 # dirs named like <repo>-wt-<task> are worktree dirs
-        "stale_hours": 2.0,
+        "stale_hours": 24.0,              # recent git metadata or tracked-file mtime = still in use
         "forgotten_hours": 72.0,
         "ignored_dirty": ["node_modules", ".nuxt"],
+        # Ignored files with other names (.env, .vault-pass, *.tfstate, ...) block removal:
+        # `git worktree remove` deletes ignored files silently, even without --force.
+        "safe_ignored": ["node_modules", ".nuxt", ".output", "dist", ".turbo", "__pycache__", ".venv"],
         "task_pattern": "",               # regex; register warns when --task does not match
         "protect": [],                    # paths/globs cleanup never removes (and anything under them)
         "link_scan_depth": 3,             # how deep to look for symlinks inside each worktree
@@ -67,6 +73,17 @@ DEFAULTS = {
         "state_dir": "~/.claude/agent-ops",
     },
 }
+# [bases.<name>]: one always-fresh worktree per repo that working copies borrow node_modules etc. from
+BASE_DEFAULTS = {
+    "repo": "",                           # main clone of the repo (required)
+    "dir": "",                            # default ~/.cache/agent-ops/bases/<name>
+    "ref": "origin/main",
+    "submodules": True,
+    "links": ["node_modules"],            # what `base link` symlinks into a working copy
+    "hash_files": [],                     # commands rerun only when these files or the settings change
+    "commands": [],                       # run in the base under nice, in order
+    "env": [],                            # extra environment for commands, "KEY=value"
+}
 CONFIG_PATH = Path(os.environ.get("AGENT_OPS_CONFIG") or (HOME / ".config" / "agent-ops" / "config.toml")).expanduser()
 
 
@@ -79,7 +96,9 @@ def _parse_toml_min(text):
             continue
         m = re.fullmatch(r"\[([A-Za-z0-9_.-]+)\]", line)
         if m:
-            cur = out.setdefault(m.group(1), {})
+            cur = out
+            for part in m.group(1).split("."):
+                cur = cur.setdefault(part, {})
             continue
         m = re.fullmatch(r"([A-Za-z0-9_-]+)\s*=\s*(.+)", line)
         if not m:
@@ -115,6 +134,7 @@ def _coerce(raw, default):
 
 def load_config():
     cfg = {s: dict(v) for s, v in DEFAULTS.items()}
+    cfg["bases"] = {}
     try:
         text = CONFIG_PATH.read_text()
     except OSError:
@@ -128,12 +148,17 @@ def load_config():
         except ValueError as e:
             print(f"agent-ops: ошибка в {CONFIG_PATH}: {e}", file=sys.stderr)
             sys.exit(2)
+        for name, b in (data.get("bases") or {}).items():
+            if isinstance(b, dict):
+                cfg["bases"][name] = dict(BASE_DEFAULTS, **{k: v for k, v in b.items() if k in BASE_DEFAULTS})
         for s, vals in data.items():
-            if s in cfg and isinstance(vals, dict):
+            if s in DEFAULTS and isinstance(vals, dict):
                 for k, v in vals.items():
                     if k in cfg[s]:
                         cfg[s][k] = v
     for s, vals in cfg.items():
+        if s == "bases":
+            continue
         for k in list(vals):
             env = os.environ.get(f"AGENT_OPS_{s.upper()}_{k.upper()}")
             if env is not None:
@@ -153,6 +178,12 @@ def _abs(p):
 
 
 ROOTS = [_abs(p) for p in W["roots"]]
+BASES = {}
+for _n, _b in CFG["bases"].items():
+    _b["dir"] = str(_abs(_b["dir"] or f"~/.cache/agent-ops/bases/{_n}"))
+    _b["repo"] = str(_abs(_b["repo"])) if _b["repo"] else ""
+    BASES[_n] = _b
+BASE_DIRS = {os.path.realpath(b["dir"]): n for n, b in BASES.items()}
 STATE = _abs(CFG["general"]["state_dir"])
 REGISTRY = STATE / "worktrees.jsonl"
 MR_CACHE = STATE / "mr-cache.json"
@@ -167,6 +198,7 @@ MR_CACHE_TTL = int(G["mr_cache_ttl"])
 GIT_WORKERS = int(W["git_workers"])
 HTTP_WORKERS = int(G["http_workers"])
 IGNORED_DIRTY = tuple(W["ignored_dirty"])
+SAFE_IGNORED = tuple(W["safe_ignored"])
 MARKER = W["marker"]
 PROTECT = [str(_abs(x)).rstrip("/") for x in W["protect"]]
 LINK_SCAN_DEPTH = int(W["link_scan_depth"])
@@ -175,11 +207,22 @@ DEFAULT_REF_LABEL = "origin/<default>"
 # Only these locations are probed (git status, du, stat). Worktrees elsewhere, e.g. in ~/Documents,
 # sit behind macOS privacy prompts (TCC): git there blocks waiting for a permission dialog.
 PROBE_PREFIXES = tuple(str(r) + "/" for r in ROOTS) + \
-    tuple(str(_abs(p)).rstrip("/") + "/" for p in W["extra_probe_paths"])
+    tuple(str(_abs(p)).rstrip("/") + "/" for p in W["extra_probe_paths"]) + \
+    tuple(d + "/" for d in BASE_DIRS)
+
+
+def base_of_path(p):
+    """Base name if p is a shared base dir (or inside one), else None."""
+    for c in {str(p).rstrip("/"), os.path.realpath(str(p))}:
+        for d, n in BASE_DIRS.items():
+            if c == d or c.startswith(d + "/"):
+                return n
+    return None
 
 
 def probe_ok(p):
-    return str(p).startswith(PROBE_PREFIXES)
+    s = str(p)
+    return s.startswith(PROBE_PREFIXES) or s.rstrip("/") in BASE_DIRS
 
 
 def root_of(p):
@@ -556,17 +599,46 @@ def default_branch(main):
 # --------------------------------------------------------------------------------------------
 # worktrees: per-row facts
 # --------------------------------------------------------------------------------------------
-def dirty_lines(path):
-    rc, out = git(path, "status", "--porcelain", "--untracked-files=normal", timeout=180)
+def safe_ignored(fp):
+    parts = [x for x in fp.strip('"').rstrip("/").split("/") if x]
+    return any(fnmatch.fnmatchcase(part, pat) for part in parts for pat in SAFE_IGNORED)
+
+
+def scan_status(path):
+    """(dirty lines, ignored entries outside safe_ignored) or (None, None) when git fails.
+    Only names are collected, never contents."""
+    rc, out = git(path, "status", "--porcelain", "--untracked-files=normal", "--ignored", timeout=180)
     if rc != 0:
-        return None
-    lines = []
+        return None, None
+    dirty, ignored = [], []
     for ln in out.splitlines():
         fp = ln[3:]
+        if ln.startswith("!! "):
+            if not safe_ignored(fp):
+                ignored.append(fp.strip('"'))
+            continue
         if any(part in IGNORED_DIRTY for part in re.split(r"[/ ]", fp.strip('"'))):
             continue
-        lines.append(ln)
-    return lines
+        dirty.append(ln)
+    return dirty, ignored
+
+
+def dirty_lines(path):
+    return scan_status(path)[0]
+
+
+def tracked_mtime(path):
+    """Newest mtime among tracked files (someone editing without committing)."""
+    rc, out = git(path, "ls-files", "-z", timeout=180)
+    best = 0
+    for fp in out.split("\0"):
+        if not fp:
+            continue
+        try:
+            best = max(best, int(os.lstat(os.path.join(path, fp)).st_mtime))
+        except OSError:
+            pass
+    return best or None
 
 
 def du_kb(path):
@@ -582,9 +654,9 @@ def last_change(path, gitdir, dirty):
     rc, out = git(path, "log", "-1", "--format=%ct")
     if out.strip().isdigit():
         ts.append(int(out.strip()))
-    cands = [Path(path)]
+    cands = [Path(path), Path(path) / ".git"]
     if gitdir:
-        cands += [gitdir / "index", gitdir / "HEAD", gitdir / "logs" / "HEAD"]
+        cands += [gitdir, gitdir / "index", gitdir / "HEAD", gitdir / "logs" / "HEAD"]
     for ln in (dirty or [])[:200]:
         fp = ln[3:].strip('"').split(" -> ")[-1]
         cands.append(Path(path) / fp)
@@ -609,8 +681,9 @@ def facts(row, default_ref):
         return row
     row["exists"] = True
     gd = gitdir_of(p, row["kind"] == "main")
-    d = dirty_lines(p)
+    d, ign = scan_status(p)
     row["dirty"] = None if d is None else len(d)
+    row["ignored_unsafe"] = ign
     row["dirty_sample"] = (d or [])[:5]
     if row.get("head"):
         rc, out = git(p, "rev-list", "--count", row["head"], "--not", "--remotes")
@@ -692,6 +765,8 @@ def link_donors(rows, fresh=False):
 
 
 def is_protected(path):
+    if base_of_path(path):
+        return True
     if not PROTECT:
         return False
     for c in {str(path).rstrip("/"), real(path).rstrip("/")}:
@@ -707,13 +782,22 @@ def is_protected(path):
 _token = None
 
 
+_token_lock = threading.Lock()
+
+
 def token():
     global _token
-    if _token is None:
-        _token = os.environ.get(G["token_env"] or "GITLAB_TOKEN", "").strip()
-        if not _token and KEYCHAIN_SERVICE and sys.platform == "darwin":
-            rc, out = sh(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"])
-            _token = out.strip() if rc == 0 else ""
+    with _token_lock:  # MR lookups run in threads: one Keychain query, not one per thread
+        if _token is None:
+            tok = os.environ.get(G["token_env"] or "GITLAB_TOKEN", "").strip()
+            for attempt in range(3):
+                if tok or not (KEYCHAIN_SERVICE and sys.platform == "darwin"):
+                    break
+                rc, out = sh(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"], timeout=30)
+                tok = out.strip() if rc == 0 else ""
+                if not tok:
+                    time.sleep(1 + attempt)
+            _token = tok
     return _token
 
 
@@ -850,19 +934,21 @@ def cmd_register(args):
 # --------------------------------------------------------------------------------------------
 # classification
 # --------------------------------------------------------------------------------------------
-DECISION_CLASSES = ("dirty", "open_mr", "unpushed", "detached", "no_mr", "link_donor", "locked",
+DECISION_CLASSES = ("dirty", "ignored_files", "open_mr", "unpushed", "detached", "no_mr", "link_donor", "locked",
                "broken", "nongit", "external", "mr_unknown")
 CLASS_RU = {
     "removable": "можно убрать",
     "recent": f"моложе {STALE_HOURS:g} ч — подождать",
     "busy": "открыт процессом — подождать",
     "dirty": "грязные",
+    "ignored_files": "игнорируемые файлы (.env и т. п.)",
     "open_mr": "открытый MR",
     "unpushed": "неотправленные коммиты",
     "detached": "detached без MR",
     "no_mr": "ветка без MR, не в основной ветке",
     "link_donor": "донор симлинков для других",
     "protected": "защищён (worktrees.protect)",
+    "base": "общая база (agent-ops base)",
     "locked": "locked",
     "broken": ".git ведёт в никуда",
     "nongit": f"не git (каталог *{MARKER}*)",
@@ -874,12 +960,16 @@ CLASS_RU = {
 
 
 def classify(r, now, busy_paths, donors):
+    if r["kind"] != "main" and base_of_path(r["path"]):
+        return "base"
     if r["kind"] in ("nongit", "broken", "external"):
         return r["kind"]
     if r["kind"] == "main":
         return "main"
     if not r.get("exists"):
         return "prunable"
+    if base_of_path(r["path"]):
+        return "base"
     if is_protected(r["path"]):
         return "protected"
     # Anything other worktrees symlink into (node_modules, .nuxt, .output, ...) must stay first.
@@ -889,6 +979,8 @@ def classify(r, now, busy_paths, donors):
         return "locked"
     if r.get("dirty") is None or r.get("dirty"):
         return "dirty"
+    if r.get("ignored_unsafe") is None or r.get("ignored_unsafe"):
+        return "ignored_files"
     mrst = r["mr"].get("state")
     if r.get("detached"):
         return "detached"
@@ -908,6 +1000,11 @@ def classify(r, now, busy_paths, donors):
             return "busy"
         if r.get("mtime") and (now - r["mtime"]) < STALE_HOURS * 3600:
             return "recent"
+        tm = tracked_mtime(r["path"])  # only for would-be candidates: stats every tracked file
+        if tm:
+            r["mtime"] = max(r.get("mtime") or 0, tm)
+            if now - tm < STALE_HOURS * 3600:
+                return "recent"
         return "removable"
     if mrst == "error":
         return "mr_unknown"
@@ -921,6 +1018,13 @@ def manual_command(r):
     if c == "dirty":
         return (f"git -C {p} status --short   # посмотреть; выбросить правки: "
                 f"git -C {m} worktree remove --force {p}")
+    if c == "ignored_files":
+        names = r.get("ignored_unsafe")
+        if names is None:
+            return f"git -C {p} status --ignored --short   # git status не прочитался"
+        shown = ", ".join(names[:8]) + (f" и ещё {len(names) - 8}" if len(names) > 8 else "")
+        return (f"# игнорируемые: {shown} — worktree remove удалит их молча; перенести нужное, "
+                f"затем: git -C {m} worktree remove {p}")
     if c == "open_mr":
         return f"# MR !{mr.get('iid')} открыт {mr.get('url')}; после слияния: git -C {m} worktree remove {p}"
     if c == "unpushed":
@@ -1091,8 +1195,8 @@ def print_summary(data, top=10):
     cl = s["classes"]
     print(f"worktree (linked): {s['linked']}, {s['linked_gb']} ГБ | каталогов *{MARKER}*: {s['wt_dirs']} | "
           f"основных клонов: {s['mains']} ({s['mains_gb']} ГБ) | не git/битых: {s['strays']}")
-    order = ["removable", "recent", "busy", "dirty", "open_mr", "unpushed", "no_mr", "detached",
-             "link_donor", "protected", "locked", "mr_unknown", "broken", "nongit", "external", "prunable", "main"]
+    order = ["removable", "recent", "busy", "dirty", "ignored_files", "open_mr", "unpushed", "no_mr", "detached",
+             "link_donor", "protected", "base", "locked", "mr_unknown", "broken", "nongit", "external", "prunable", "main"]
     for k in order:
         if k in cl:
             print(f"  {CLASS_RU[k]:<34} {cl[k]['count']:4d}  {cl[k]['gb']:7.1f} ГБ")
@@ -1137,9 +1241,11 @@ def recheck(r, donors):
         return "в worktrees.protect"
     if r["path"] in donors:
         return f"на него ссылаются симлинками: {', '.join(rel(x) for x in donors[r['path']][:3])}"
-    d = dirty_lines(r["path"])
+    d, ign = scan_status(r["path"])
     if d is None or d:
         return "стал грязным"
+    if ign is None or ign:
+        return "игнорируемые файлы: " + ", ".join((ign or ["?"])[:5])
     rc, head = git(r["path"], "rev-parse", "HEAD")
     head = head.strip()
     rc, out = git(r["path"], "rev-list", "--count", head, "--not", "--remotes")
@@ -1158,7 +1264,7 @@ def recheck(r, donors):
         in_def = git(r["path"], "merge-base", "--is-ancestor", head, dref)[0] == 0
     if mr.get("state") not in ("merged", "closed") and not in_def:
         return f"MR {mr.get('state')}"
-    mt = last_change(r["path"], read_gitfile(r["path"]), [])
+    mt = max(last_change(r["path"], read_gitfile(r["path"]), []) or 0, tracked_mtime(r["path"]) or 0)
     if mt and time.time() - mt < STALE_HOURS * 3600:
         return f"менялся меньше {STALE_HOURS:g} ч назад"
     if busy_paths([r["path"]]):
@@ -1227,6 +1333,233 @@ def cmd_cleanup(args):
 
 
 # --------------------------------------------------------------------------------------------
+# shared bases: one always-fresh detached worktree per repo; working copies symlink its
+# node_modules/.nuxt/... instead of borrowing them from random worktrees
+# --------------------------------------------------------------------------------------------
+def base_conf(name):
+    b = BASES.get(name)
+    if not b:
+        known = ", ".join(sorted(BASES)) or "нет ни одной"
+        print(f"нет базы «{name}» в [bases.*] {CONFIG_PATH} (есть: {known})", file=sys.stderr)
+        return None
+    if not b["repo"] or not os.path.isdir(os.path.join(b["repo"], ".git")):
+        print(f"bases.{name}.repo — не основной клон git: {b['repo'] or '(пусто)'}", file=sys.stderr)
+        return None
+    return b
+
+
+def base_state_path(name, ext):
+    return STATE / "bases" / f"{name}.{ext}"
+
+
+def base_hash(b, d):
+    import hashlib
+    h = hashlib.sha256()
+    h.update(json.dumps({k: b[k] for k in ("commands", "links", "hash_files", "env", "submodules")},
+                        sort_keys=True).encode())
+    for f in b["hash_files"]:
+        h.update(f"\0{f}\0".encode())
+        try:
+            h.update((Path(d) / f).read_bytes())
+        except OSError:
+            h.update(b"<missing>")
+    if b["submodules"] and (Path(d) / ".gitmodules").exists():
+        h.update(git(d, "submodule", "status", "--recursive")[1].encode())
+    return h.hexdigest()
+
+
+def run_logged(cmd, cwd, env, log):
+    """Run a shell command under nice, echo and log its output; return exit code."""
+    log.write(f"\n$ {cmd}\n")
+    log.flush()
+    p = subprocess.Popen(["nice", "-n", "10", "/bin/sh", "-c", cmd], cwd=cwd, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    for line in p.stdout:
+        sys.stdout.write(line)
+        log.write(line)
+    return p.wait()
+
+
+def cmd_base_sync(args):
+    import fcntl
+    try:
+        sys.stdout.reconfigure(line_buffering=True)  # live progress when piped to a log
+    except AttributeError:
+        pass
+    b = base_conf(args.name)
+    if not b:
+        return 2
+    d, repo, ref = b["dir"], b["repo"], b["ref"]
+    (STATE / "bases").mkdir(parents=True, exist_ok=True)
+    lock = open(base_state_path(args.name, "lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f"sync базы «{args.name}» уже идёт (блокировка {base_state_path(args.name, 'lock')})", file=sys.stderr)
+        return 3
+    t0 = time.time()
+    remote, _, branch = ref.partition("/")
+    if branch and not args.no_fetch:
+        rc, _ = sh(["git", "-C", repo, "fetch", "--quiet", remote, branch], timeout=900)
+        if rc != 0:
+            print(f"git fetch {remote} {branch} в {tilde(repo)} не удался", file=sys.stderr)
+            return 1
+    rc, sha = git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}")
+    sha = sha.strip()
+    if rc != 0 or not sha:
+        print(f"нет {ref} в {tilde(repo)}", file=sys.stderr)
+        return 1
+    if not os.path.exists(d):
+        Path(d).parent.mkdir(parents=True, exist_ok=True)
+        rc, _ = sh(["git", "-C", repo, "worktree", "add", "--detach", d, sha], timeout=900)
+        if rc != 0:
+            print(f"git worktree add {tilde(d)} не удался", file=sys.stderr)
+            return 1
+        print(f"создана база {tilde(d)}")
+    else:
+        m = main_of_gitdir(read_gitfile(d))
+        if not m or os.path.realpath(m) != os.path.realpath(repo):
+            print(f"{tilde(d)} существует, но это не worktree {tilde(repo)}; не трогаю", file=sys.stderr)
+            return 2
+        # The base is machine-managed: tracked edits there are discarded, ignored files
+        # (node_modules, .nuxt, ...) stay.
+        rc, _ = git(d, "checkout", "-q", "--force", "--detach", sha, timeout=900)
+        if rc != 0:
+            print(f"checkout {sha[:10]} в {tilde(d)} не удался", file=sys.stderr)
+            return 1
+    if b["submodules"] and (Path(d) / ".gitmodules").exists():
+        rc, _ = sh(["git", "-C", d, "submodule", "update", "--init", "--recursive", "--force"], timeout=1800)
+        if rc != 0:
+            print("git submodule update не удался", file=sys.stderr)
+            return 1
+    hsh = base_hash(b, d)
+    try:
+        prev = json.loads(base_state_path(args.name, "json").read_text())
+    except (OSError, ValueError):
+        prev = {}
+    links_ok = all(os.path.lexists(os.path.join(d, x)) for x in b["links"])
+    need = args.force or prev.get("hash") != hsh or not prev.get("ok") or not links_ok
+    state = {"name": args.name, "dir": d, "repo": repo, "ref": ref, "sha": sha, "hash": hsh,
+             "synced": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    ran = False
+    if need and b["commands"]:
+        why = ("--force" if args.force else "нет прошлого успешного запуска" if not prev.get("ok")
+               else "нет " + ", ".join(x for x in b["links"] if not os.path.lexists(os.path.join(d, x)))
+               if not links_ok else "поменялись lockfile/конфиг")
+        print(f"подготовка базы ({why}): {len(b['commands'])} команд под nice")
+        env = dict(os.environ)
+        for kv in b["env"]:
+            k, _, v = kv.partition("=")
+            v = os.path.expandvars(v)  # "${TOKEN}" references keep secrets out of the config
+            if "$" in v:
+                print(f"внимание: в bases.{args.name}.env не раскрылась переменная для {k}", file=sys.stderr)
+            env[k] = v
+        with open(base_state_path(args.name, "log"), "w") as log:
+            for c in b["commands"]:
+                print(f"$ {c}")
+                rc = run_logged(c, d, env, log)
+                if rc != 0:
+                    state.update(ok=False, failed=c, rc=rc)
+                    base_state_path(args.name, "json").write_text(json.dumps(dict(prev, ok=False, last_error=state), indent=1))
+                    print(f"команда упала (код {rc}): {c}; лог {base_state_path(args.name, 'log')}", file=sys.stderr)
+                    return 1
+        ran = True
+    state.update(ok=True, prepared=ran or prev.get("prepared", False),
+                 prepared_at=state["synced"] if ran else prev.get("prepared_at"))
+    base_state_path(args.name, "json").write_text(json.dumps(state, indent=1))
+    missing = [x for x in b["links"] if not os.path.lexists(os.path.join(d, x))]
+    print(f"база {args.name}: {tilde(d)} на {ref} {sha[:10]}; "
+          f"{'подготовка выполнена' if ran else 'подготовка не нужна (хэш тот же)'}; за {time.time() - t0:.0f} с")
+    if missing:
+        print(f"внимание: в базе нет {', '.join(missing)} — base link их не поставит", file=sys.stderr)
+        return 1
+    return 0
+
+
+def base_for_worktree(wt, name=None):
+    if name:
+        return name, base_conf(name)
+    rc, common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    main = os.path.realpath(str(Path(common.strip()).parent)) if rc == 0 and common.strip() else None
+    for n, b in BASES.items():
+        if b["repo"] and main and os.path.realpath(b["repo"]) == main:
+            return n, b
+    print(f"для {tilde(wt)} нет базы: добавь [bases.<имя>] с repo = основной клон или укажи --base",
+          file=sys.stderr)
+    return None, None
+
+
+def cmd_base_link(args):
+    wt = os.path.realpath(os.path.expanduser(args.worktree))
+    if not os.path.isdir(wt):
+        print(f"нет каталога: {wt}", file=sys.stderr)
+        return 2
+    name, b = base_for_worktree(wt, args.base)
+    if not b:
+        return 2
+    d = os.path.realpath(b["dir"])
+    if wt == d or wt == os.path.realpath(b["repo"]):
+        print("базу и основной клон не линкую", file=sys.stderr)
+        return 2
+    rc = 0
+    for x in b["links"]:
+        src, dst = os.path.join(d, x), os.path.join(wt, x)
+        if not os.path.lexists(src):
+            print(f"  нет {x} в базе — сначала: agent-ops base sync {name}", file=sys.stderr)
+            rc = 1
+            continue
+        if os.path.islink(dst):
+            old = link_target(dst)
+            if old == os.path.realpath(src):
+                print(f"  {x}: уже из базы")
+                continue
+            os.unlink(dst)
+            print(f"  {x}: был симлинк на {tilde(old)}, заменён")
+        elif os.path.lexists(dst):
+            print(f"  {x}: в рабочей копии настоящий каталог/файл — не трогаю; убери сам и повтори "
+                  f"(например: mv {q(dst)} {q(dst)}.old)", file=sys.stderr)
+            rc = 1
+            continue
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(src, dst)
+        print(f"  {x} -> {tilde(src)}")
+        if git(wt, "check-ignore", "-q", x)[0] != 0:
+            print(f"  внимание: {x} не в .gitignore — worktree будет выглядеть грязным", file=sys.stderr)
+    return rc
+
+
+def cmd_base_unlink(args):
+    wt = os.path.realpath(os.path.expanduser(args.worktree))
+    names = {x for b in BASES.values() for x in b["links"]}
+    n = 0
+    for x in sorted(names):
+        dst = os.path.join(wt, x)
+        if os.path.islink(dst) and base_of_path(link_target(dst) or ""):
+            os.unlink(dst)
+            n += 1
+            print(f"  снят {x}")
+    print(f"снято симлинков на базы: {n}" + ("" if n else " (других не трогаю)"))
+    return 0
+
+
+def cmd_base_status(args):
+    if not BASES:
+        print(f"баз нет: добавь [bases.<имя>] в {CONFIG_PATH}")
+        return 0
+    for n, b in sorted(BASES.items()):
+        try:
+            st = json.loads(base_state_path(n, "json").read_text())
+        except (OSError, ValueError):
+            st = {}
+        cur = git(b["dir"], "rev-parse", "HEAD")[1].strip()[:10] if os.path.isdir(b["dir"]) else "-"
+        tip = git(b["repo"], "rev-parse", "--verify", "-q", b["ref"])[1].strip()[:10] if b["repo"] else "-"
+        print(f"{n}: {tilde(b['dir'])}  HEAD {cur or '-'}  {b['ref']} {tip or '-'}  "
+              f"sync {st.get('synced', '-')}  подготовка {st.get('prepared_at', '-')}  "
+              f"{'ok' if st.get('ok') else 'НЕ готова'}  ссылки: {', '.join(b['links'])}")
+    return 0
+
+
+# --------------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(prog="agent-ops", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1255,6 +1588,23 @@ def main():
     cl.add_argument("--limit", type=int, default=40, help="строк на класс в списке «на решение»")
     cl.add_argument("--no-cache", action="store_true")
     cl.set_defaults(fn=cmd_cleanup)
+
+    bp = sub.add_parser("base", help="общая база на репо: node_modules/.nuxt для всех рабочих копий")
+    bs = bp.add_subparsers(dest="bcmd", required=True)
+    x = bs.add_parser("sync", help="fetch + checkout ref; install/prepare только если сменился хэш")
+    x.add_argument("name")
+    x.add_argument("--force", action="store_true", help="выполнить команды подготовки в любом случае")
+    x.add_argument("--no-fetch", action="store_true")
+    x.set_defaults(fn=cmd_base_sync)
+    x = bs.add_parser("link", help="симлинки links из базы в рабочую копию")
+    x.add_argument("worktree")
+    x.add_argument("--base", help="имя базы, если не определяется по репо")
+    x.set_defaults(fn=cmd_base_link)
+    x = bs.add_parser("unlink", help="снять симлинки на базы")
+    x.add_argument("worktree")
+    x.set_defaults(fn=cmd_base_unlink)
+    x = bs.add_parser("status")
+    x.set_defaults(fn=cmd_base_status)
 
     a = ap.parse_args()
     sys.exit(a.fn(a))

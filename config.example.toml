@@ -12,12 +12,16 @@ roots = ["~/projects"]
 extra_probe_paths = ["/tmp", "/private/tmp", "/private/var/folders"]
 # Naming convention for worktree directories: <repo><marker><task>, e.g. app-wt-ABC-123.
 marker = "-wt-"
-# A worktree changed less than this many hours ago is never removed.
-stale_hours = 2.0
+# A worktree someone worked in during the last N hours is never removed (mtime of .git, HEAD,
+# index, the commit and every tracked file).
+stale_hours = 24.0
 # Registered worktrees idle longer than this (and without an open MR) are reported as forgotten.
 forgotten_hours = 72.0
 # Untracked/changed paths under these names do not make a worktree dirty.
 ignored_dirty = ["node_modules", ".nuxt"]
+# Ignored files (git status --ignored) under any other name block removal and are listed by name
+# only: `git worktree remove` deletes ignored files silently (.env, .vault-pass, *.tfstate, ...).
+safe_ignored = ["node_modules", ".nuxt", ".output", "dist", ".turbo", "__pycache__", ".venv"]
 # Regex for --task in `worktrees register`; empty disables the check. Example: "ABC-\\d+"
 task_pattern = ""
 # Paths or globs cleanup never removes (anything under them is protected too).
@@ -53,6 +57,18 @@ disk_reserve_gb = 25        # below this much free disk nothing new starts
 swap_limit_mb = 6144        # swap used above this ...
 swap_min_free_pct = 25      # ... with free RAM below this % = "already lagging", verdict 0
 max_agents = 10             # upper bound of the verdict
+
+# Shared bases (see README, "Shared base"): one always-fresh worktree per repo that working copies
+# symlink node_modules/.nuxt/... from via `agent-ops base link`. Example:
+# [bases.web]
+# repo = "~/projects/web"                      # main clone (required)
+# dir = "~/.cache/agent-ops/bases/web"         # default
+# ref = "origin/main"
+# submodules = true
+# links = ["node_modules", ".nuxt"]
+# hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc"]
+# commands = ["pnpm install --frozen-lockfile", "pnpm exec nuxi prepare"]
+# env = ["CI=1", "npm_config_//npm.example.com/:_authToken=${NPM_TOKEN}"]   # ${VAR} is expanded at run time
 
 [general]
 # Who decides on non-safe worktrees: printed as «на решение <decider>» (genitive in Russian).
