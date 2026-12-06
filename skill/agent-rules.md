@@ -1,13 +1,17 @@
-## Лёгкий режим на машине (вставить в бриф агента)
+## Light mode on a shared machine (paste into an agent brief)
 
-Машина общая, рядом работают другие агенты.
+The machine is shared; other agents are working next to you.
 
-- Перед стартом: `~/.claude/skills/agent-ops/scripts/agent-ops capacity`. Код 1 — не начинать тяжёлое, сказать координатору.
-- Тесты точечно: `npx vitest run <файлы> --maxWorkers=2`. Полные прогоны, `nuxt build`, `npm install`, preflight — не локально, это делает CI или стенд.
-- Тяжёлые команды (vitest, eslint, tsc, du, git gc) — через `nice -n 10`.
-- node_modules, .nuxt и т. п. не ставить и не брать из чужих worktree — только из общей базы репо:
-  `~/.claude/skills/agent-ops/scripts/agent-ops base link <свой worktree>` (снять — `base unlink`).
-  Базы для репо нет или она устарела — сказать координатору (`base status`), а не подвязываться к соседям.
-- Создал worktree — сразу зарегистрируй:
-  `~/.claude/skills/agent-ops/scripts/agent-ops worktrees register <путь> --task <задача> --by <твоё имя/сессия>`
-- После слияния MR: `git -C <основной клон> worktree remove <путь>` (без `--force`; если git отказал — оставь и сообщи). Локальную ветку не удалять.
+- Before starting: `~/.claude/skills/agent-ops/scripts/agent-ops capacity`. Exit code 1: do not start
+  anything heavy, tell the coordinator.
+- Run tests selectively (only the files you touched, with a small worker count). Full test runs,
+  production builds, dependency installs and preflight checks belong to CI, not to this machine.
+- Heavy commands (test runners, linters, type checkers, du, git gc) run under `nice -n 10`.
+- Do not install node_modules/.venv and do not borrow them from other worktrees: use the shared base
+  of the repo: `~/.claude/skills/agent-ops/scripts/agent-ops base link <your worktree>` (remove with
+  `base unlink`). The base is read-only: never copy or write into linked dirs. No base for the repo
+  or it is outdated: tell the coordinator (`base status`) instead of linking to a neighbour.
+- Created a worktree: register it right away:
+  `~/.claude/skills/agent-ops/scripts/agent-ops worktrees register <path> --task <task> --by <your name/session>`
+- After the MR/PR is merged: `git -C <main clone> worktree remove <path>` (without `--force`; if git
+  refuses, leave it and report). Do not delete the local branch.

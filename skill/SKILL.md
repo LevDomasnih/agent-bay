@@ -1,73 +1,75 @@
 ---
 name: agent-ops
-description: Ёмкость машины под параллельных агентов и гигиена git worktree в корнях проектов (capacity, worktree inventory/cleanup). Вызывать перед запуском агентов («сколько агентов можно», «можно ещё агента?», "how many agents can I run"), когда «ноут тормозит» / «кто грузит мак», когда просят «почисти worktree», «сколько места занимают worktree», «где что лежит», «какой worktree чей», и при брифе агента (регистрация worktree и лёгкий режим из agent-rules.md).
+description: Machine capacity for parallel coding agents and git worktree hygiene (capacity, worktree inventory/cleanup, shared dependency bases). Use before starting agents ("how many agents can I run", "can I start another agent", «сколько агентов можно», «можно ещё агента?»), when the machine is slow ("laptop is slow", "who is loading the machine", «ноут тормозит», «кто грузит мак»), when asked to clean up worktrees ("clean up worktrees", "how much space do worktrees take", "whose worktree is this", «почисти worktree», «сколько места занимают worktree», «какой worktree чей»), and when briefing an agent (worktree registration and light mode from agent-rules.md).
 ---
 
 # agent-ops
 
-Все команды — через обёртку (сама ставит `nice -n 10`). Настройки — `~/.config/agent-ops/config.toml`
-(корни поиска, GitLab, пороги ёмкости, кто решает); без файла работают умолчания.
+All commands go through the wrapper (it runs under `nice -n 10`). Settings live in
+`~/.config/agent-ops/config.toml` (roots, MR/PR providers, capacity thresholds, bases); without a file
+the defaults apply. If the MCP server or the hooks are installed, prefer them: the tools have the same
+names (`capacity`, `worktree_inventory`, `worktree_cleanup`, `base_link`, ...).
 
 ```bash
 A=~/.claude/skills/agent-ops/scripts/agent-ops
-$A capacity                      # «можно +N агентов (упор: …)» + топ-8 процессов по CPU/RSS и чьи они
-$A worktrees inventory           # сводка, классы, топ-10 по размеру; JSON в ~/.claude/agent-ops/inventory.json
-$A worktrees inventory --table   # плюс строка на каждый worktree; --json — весь JSON в stdout
-$A worktrees register <путь> --task <задача> --by <сессия|агент>
-$A worktrees cleanup             # СУХОЙ прогон: что удалит, сколько ГБ, список «на решение»
-$A worktrees cleanup --apply     # только по явному «да» владельца или координатора
-$A base status                   # общие базы репо (node_modules/.nuxt для всех рабочих копий)
-$A base sync <имя>               # обновить базу; install/prepare — только если сменился lockfile/конфиг
-$A base link <worktree>          # симлинки из базы в рабочую копию; base unlink — снять
+$A capacity                      # "room for +N agents (limit: ...)" + top processes and who owns them
+$A capacity --json               # the same as structured data
+$A worktrees inventory           # summary, classes, top 10 by size; JSON in <state_dir>/inventory.json
+$A worktrees inventory --table   # plus one line per worktree; --json prints the whole JSON
+$A worktrees register <path> --task <task> --by <session|agent>
+$A worktrees cleanup             # DRY RUN: what would go, how many GB, the "to decide" list
+$A worktrees cleanup --apply     # only after an explicit "yes" from the owner/coordinator
+$A base status                   # shared bases: commit, prepared, read-only, changed after sync?
+$A base sync <name>              # refresh a base; prepare (install) only if lockfile/config changed
+$A base link <worktree>          # symlink node_modules/.venv/... from the base; base unlink removes them
 ```
 
-## Когда что
+## When to use what
 
-- **Перед запуском агентов** — `capacity`. Код выхода 1 = не запускать. Упор «своп» = система уже
-  тормозит, сначала разгрузить. Блок «чьё грузит» показывает репо/worktree (по cwd и командной
-  строке процесса) или `[claude-code pid N]` для сессий без проектного cwd.
-- **«Ноут тормозит»** — `capacity`, потом смотреть, какой worktree/агент наверху; тяжёлые
-  сборки и полные тесты гасить (см. agent-rules.md).
-- **«Почисти worktree»** — `cleanup` (сухой), показать человеку сводку и список «на решение».
-  `--apply` запускать только после его «да».
-- **Бриф агента** — вставить `agent-rules.md` целиком; агент регистрирует свой worktree и берёт
-  зависимости через `base link`.
-- **Базы** — `[bases.<имя>]` в конфиге; `base sync` в спокойный момент (`capacity` > 0), он под nice
-  и с блокировкой. База всегда защищена от `cleanup` (класс `base`).
+- **Before starting agents**: `capacity`. Exit code 1 = start nothing. Limit "swap" or
+  "memory pressure" = the system already lags; unload first. The owners block names the
+  repo/worktree (by process cwd and command line) or `[claude-code pid N]` for sessions without a
+  project cwd.
+- **"The machine is slow"**: `capacity`, then look at which worktree/agent is on top; stop heavy
+  builds and full test runs (see agent-rules.md).
+- **"Clean up worktrees"**: `cleanup` (dry), show the human the summary and the "to decide" list.
+  Run `--apply` only after their yes.
+- **Briefing an agent**: paste `agent-rules.md`; the agent registers its worktree and takes
+  dependencies through `base link`.
+- **Bases**: `[bases.<name>]` in the config; run `base sync` in a quiet moment (`capacity` > 0); it
+  runs under nice and with a lock. A base is always protected from `cleanup` (class `base`), its
+  linked dirs are read-only after sync, and `base status` reports files changed after the sync.
 
-## Что считается безопасным для удаления (`cleanup --apply`)
+## What cleanup --apply removes
 
-Все условия сразу: linked worktree (не основной клон); чистый (`git status --porcelain` без
-node_modules/.nuxt); нет игнорируемых файлов вне `safe_ignored` (.env, .vault-pass, *.tfstate… —
-`git worktree remove` удалил бы их молча; в выводе только имена); не detached; нет коммитов вне remote (`HEAD --not --remotes`, либо HEAD
-совпадает с sha MR); MR merged/closed или HEAD уже в основной ветке origin; никто не работал в нём 24 ч
-(mtime .git, HEAD, index и отслеживаемых файлов);
-не открыт никаким процессом (cwd); не locked; ни один другой worktree или клон не ссылается на него
-или внутрь него симлинком (node_modules, .nuxt, .output — любой); не в `worktrees.protect`.
-Без GitLab в конфиге MR не проверяется — годится только HEAD в основной ветке.
-Перед каждым удалением всё перепроверяется (MR — без кэша). Удаление — `git worktree remove`
-без `--force`, потом `git worktree prune`. Локальные ветки не трогаются.
+All conditions at once: a linked worktree (not the main clone); clean (`git status --porcelain`
+ignoring node_modules/.nuxt); no ignored files outside `safe_ignored` (.env, *.tfstate, ... —
+`git worktree remove` would delete them silently; only names are printed); not detached; no commits
+missing on the remote (`HEAD --not --remotes`, or HEAD equals the MR/PR head); MR/PR merged/closed or
+HEAD already in the default branch; nobody touched it for 24 h (mtime of .git, HEAD, index and tracked
+files); no process has it as cwd; not locked; no other worktree or clone symlinks into it; not in
+`worktrees.protect`. Without a provider only "HEAD in the default branch" counts. Everything is
+rechecked right before each removal (MR/PR without cache). Removal is `git worktree remove` without
+`--force`, then `git worktree prune`. Local branches are kept.
 
-Остальное — «на решение» с готовой командой (агент её не выполняет): грязные, с игнорируемыми
-файлами, открытый MR,
-неотправленные коммиты, detached, ветка без MR, донор симлинков, locked, битые и не-git
-каталоги `*-wt-*`. `--force` делает только человек руками.
+Everything else goes to "to decide" with a ready command that the agent does not run: dirty, ignored
+files, open MR/PR, unpushed commits, detached, branch without MR/PR, symlink donor, locked, broken and
+non-git `*-wt-*` dirs. Only a human runs `--force`.
 
-## Реестр
+## Registry
 
-`~/.claude/agent-ops/worktrees.jsonl` — строка на worktree: путь, репо, ветка, задача, кто, создан.
-Inventory сверяет с диском: «без записи», «удалены с диска», «забытые» (уже можно убрать или
-не менялись > 3 суток без открытого MR).
+`<state_dir>/worktrees.jsonl`, one line per worktree: path, repo, branch, task, who, created.
+Inventory compares it with the disk: unregistered, deleted from disk, forgotten (already removable,
+or untouched for more than 3 days without an open MR/PR).
 
-## Заметки
+## Notes
 
-- MR берутся из GitLab API (`[gitlab]` в конфиге), токен из `GITLAB_TOKEN` или macOS Keychain —
-  только в памяти, не печатать. Кэш MR 15 мин: `~/.claude/agent-ops/mr-cache.json`.
-- Inventory тяжёлый: минуты на git status + du по сотням worktree (до 3–4 ядер под nice) и
-  запросы к GitLab без кэша. При `capacity` = +0 не запускать без нужды; повтор в течение 15 мин быстрее.
-- Worktree вне корней и /tmp (например, в ~/Documents) не открываются: macOS вешает git там на
-  диалоге доступа. Они идут в класс `external` «на решение».
-- Inventory без `git fetch`: origin/<основная ветка> может быть старой — это делает оценку строже, не мягче.
-- Размер — `du -sk` без перехода по симлинкам; настоящий node_modules внутри worktree считается.
-- Расписания (cron/launchd) нет намеренно. Если понадобится: LaunchAgent с `StartInterval` 3600
-  на `worktrees inventory` (только отчёт); `cleanup --apply` по расписанию не ставить.
+- MR/PR state comes from `[providers.gitlab]` (API, token from env or macOS Keychain) or
+  `[providers.github]` (token or the `gh` CLI). Tokens stay in memory and are never printed.
+- Inventory is heavy: minutes of git status + du over hundreds of worktrees (3–4 cores under nice).
+  With capacity +0, do not run it without need; a rerun within 15 minutes reuses cached MR/PR states.
+- Worktrees outside the roots and /tmp (e.g. in ~/Documents) are not opened: macOS can block git
+  there on a permission dialog. They are reported as `external`.
+- No `git fetch` during inventory: origin/<default> may be old, which makes the verdict stricter.
+- No schedule on purpose. If needed: a periodic `worktrees inventory` (report only); never schedule
+  `cleanup --apply`.

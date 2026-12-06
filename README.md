@@ -1,269 +1,392 @@
 # agent-ops
 
-A Claude Code skill and a small CLI for running many coding agents on one machine:
+[![CI](https://github.com/LevDomasnih/agent-ops/actions/workflows/ci.yml/badge.svg)](https://github.com/LevDomasnih/agent-ops/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)
+![Dependencies](https://img.shields.io/badge/core%20dependencies-none-brightgreen.svg)
 
-- **`capacity`** — how many more agents the machine can take right now (CPU load, free memory,
-  swap, free disk), and which repos/worktrees/processes are using the resources.
-- **`worktrees`** — an inventory of every git worktree under your project roots (size, dirty state,
-  unpushed commits, MR state, age, who has it open), a registry of who created which worktree,
-  and a conservative cleanup that removes only provably safe worktrees.
-- **`base`** — one always-fresh shared base per repo that every working copy symlinks its
-  `node_modules`, `.nuxt` and similar from, instead of borrowing them from random worktrees.
+**Run many coding agents on one machine without melting it or drowning in worktrees.**
 
-Python 3 standard library only (3.11+ recommended; older versions use a built-in TOML subset parser).
-CLI output is in Russian.
+[Русская версия](README.ru.md)
 
-## Install
+agent-ops tells your agents how many more of them fit on the machine right now, tells them on its own
+when resources free up or run out, and keeps the pile of git worktrees they leave behind under control:
 
-```bash
-git clone <this repo> ~/code/agent-ops
-~/code/agent-ops/install.sh
+- **capacity**: free slots from CPU load, free RAM, swap / memory pressure and disk, plus *who* is
+  using the machine, attributed to repos, worktrees and agent sessions.
+- **worktrees**: an inventory of every worktree under your project roots, a registry of who created
+  which one, and a cleanup that removes only worktrees it can prove are safe to remove.
+- **shared base**: one always-fresh, read-only copy of `node_modules` / `.venv` per repo that every
+  working copy symlinks, instead of installing its own or borrowing a neighbour's.
+
+It works as a CLI, as an **MCP server** (tools for the agent) and as **Claude Code hooks** (signals the
+agent receives without asking). The core is Python 3.9+ standard library only.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph agents["Agents"]
+        A1["Claude Code session"]
+        A2["subagents"]
+        A3["other MCP clients"]
+    end
+    subgraph entry["agent-ops entry points"]
+        H["hooks<br/>PreToolUse / UserPromptSubmit / PostToolUse"]
+        M["MCP server<br/>agent-ops mcp"]
+        C["CLI<br/>agent-ops ..."]
+    end
+    subgraph core["core (stdlib only)"]
+        CAP["capacity<br/>load, RAM, swap, PSI, disk,<br/>top consumers"]
+        WT["worktrees<br/>inventory, registry, safe cleanup"]
+        BASE["shared bases<br/>sync, link, read-only, integrity"]
+        PRV["MR/PR providers<br/>gitlab, github"]
+    end
+    A1 -- "hook events" --> H
+    A1 & A2 & A3 -- "tool calls" --> M
+    A1 -- "skill / shell" --> C
+    H --> CAP
+    H --> BASE
+    M --> CAP & WT & BASE
+    C --> CAP & WT & BASE
+    WT --> PRV
 ```
 
-`install.sh` symlinks `~/.claude/skills/agent-ops` to `<repo>/skill` (which links `scripts/` back to
-the repo), moves an existing non-symlink skill directory to `~/.claude/skills/agent-ops.bak-<date>`,
-and creates `~/.config/agent-ops/config.toml` from `config.example.toml` if there is none.
-Updating is `git pull`.
-
-Run it directly or put it on your `PATH`:
+## Quickstart
 
 ```bash
-~/.claude/skills/agent-ops/scripts/agent-ops capacity
+pipx install "git+https://github.com/LevDomasnih/agent-ops.git"   # or: uv tool install ...
+agent-ops capacity                       # how many more agents fit, and who is using the machine
+agent-ops install-hooks --print          # the hooks block for ~/.claude/settings.json
 ```
 
-The wrapper runs everything under `nice -n 10`.
+Then set `worktrees.roots` in `~/.config/agent-ops/config.toml` (see
+[`config.example.toml`](config.example.toml)) and try `agent-ops worktrees cleanup` (a dry run).
 
-## Configuration
+Without installing: `git clone` the repo and run `scripts/agent-ops ...`; `./install.sh` also links the
+Claude Code skill into `~/.claude/skills/agent-ops`.
 
-Precedence: built-in defaults < `~/.config/agent-ops/config.toml` (or `$AGENT_OPS_CONFIG`) <
-environment variables `AGENT_OPS_<SECTION>_<KEY>` (lists split on `:` or `,`). See
-[`config.example.toml`](config.example.toml) for every key.
+### Example: `agent-ops capacity`
 
-| Key | Default | Meaning |
+```text
+room for +2 agents (limit: memory)
+cpu: load 3.10/2.95 (1m/5m) on 10 cores -> 4 | memory: 31% free of 32.0 GB -> 2 | swap: 512 MB | disk: 180.4 GB free -> 77
+worktree dirs: 14 | node processes: 22
+
+top 3 by CPU:
+   142.0%     2310 MB  web-wt-ABC-101                                pnpm vitest run src/cart --maxWorkers=2
+    61.5%      880 MB  [claude-code pid 4242 @ ~/projects]           claude
+    40.2%     1210 MB  api                                           python -m pytest tests/unit
+
+who is using it (totals per owner, top 3 by CPU, then by memory):
+   188.3%    4.1 GB    37 procs  web-wt-ABC-101
+    61.5%    1.2 GB     9 procs  [claude-code pid 4242 @ ~/projects]
+    40.2%    1.3 GB     4 procs  api
+```
+
+Exit code 0 when at least one slot is free, 1 otherwise; `--json` gives the same as structured data.
+
+### Example: `agent-ops worktrees inventory --table`
+
+```text
+worktrees (linked): 9, 6.3 GB | *-wt-* dirs: 9 | main clones: 3 (4.8 GB) | not git/broken: 0
+  safe to remove                          3      1.9 GB
+  touched < 24 h ago, wait                2      1.1 GB
+  uncommitted changes                     1      0.4 GB
+  open MR/PR                              2      1.6 GB
+  symlink donor for others                1      1.3 GB
+  main clone                              3      4.8 GB
+registry: 8 records, 1 unregistered, 0 deleted from disk, 3 forgotten
+
+link_donor  1.3G  2026-05-02 10:14 clean MR:merged   feature/ABC-90                           web-wt-ABC-90
+open_mr     0.9G  2026-05-06 18:40 clean MR:opened   feature/ABC-120                          web-wt-ABC-120
+removable   0.8G  2026-05-01 09:02 clean MR:merged   feature/ABC-77                           web-wt-ABC-77
+...
+```
+
+## Capacity
+
+```text
+slots = min(cpu, memory, disk, max_agents)
+cpu    = (cores * cpu_usable_fraction - max(load1, load5)) / cpu_per_agent
+memory = (free RAM % - mem_reserve_pct) / mem_pct_per_agent
+disk   = (free GB - disk_reserve_gb) / disk_gb_per_agent
+```
+
+The machine is **overloaded** (slots forced to 0) when swap use is above `swap_limit_mb` while free RAM
+is below `swap_min_free_pct`, or, on Linux, when memory pressure (`/proc/pressure/memory`, *some avg10*)
+is above `psi_some_limit`.
+
+| | macOS | Linux |
 | --- | --- | --- |
-| `worktrees.roots` | `["~/projects"]` | Directories scanned for clones and worktrees |
-| `worktrees.extra_probe_paths` | `/tmp`, `/private/tmp`, `/private/var/folders` | Other places linked worktrees may live and may be inspected |
-| `worktrees.marker` | `-wt-` | Worktree directory naming convention (`repo-wt-task`) |
-| `worktrees.stale_hours` | `24` | Never remove a worktree someone worked in more recently |
-| `worktrees.safe_ignored` | `node_modules`, `.nuxt`, `.output`, `dist`, `.turbo`, `__pycache__`, `.venv` | Ignored names that do not block removal |
-| `worktrees.task_pattern` | empty | Regex that `register --task` should match |
-| `worktrees.protect` | `[]` | Paths/globs cleanup never removes (with everything under them) |
-| `worktrees.link_scan_depth` | `3` | How deep to look for symlinks inside each worktree |
-| `gitlab.api_url` / `gitlab.host` | empty | Enables MR checks; empty = off |
-| `gitlab.token_env` | `GITLAB_TOKEN` | Env var with the GitLab token |
-| `gitlab.keychain_service` | empty | macOS Keychain item with the token (fallback) |
-| `capacity.*` | see example | CPU/RAM/disk per agent, reserves, swap rule, `max_agents` |
-| `general.decider` | `владельца` | Who the "needs a decision" list is for |
-| `general.state_dir` | `~/.claude/agent-ops` | Registry, MR cache, `inventory.json` |
+| load | `os.getloadavg` | `/proc/loadavg` |
+| free RAM | `memory_pressure -Q` | `MemAvailable` in `/proc/meminfo` |
+| swap | `sysctl vm.swapusage` | `SwapTotal - SwapFree` |
+| memory pressure | - | PSI `/proc/pressure/memory` |
+| process cwd | `lsof` | `/proc/<pid>/cwd` |
 
-The GitLab token is read into memory only and is never printed or written to disk.
+Windows is not supported (the CLI says so and exits 2; hooks stay silent).
 
-## Commands
+## Signals to the agent: Claude Code hooks
 
-```bash
-agent-ops capacity [--top N] [--no-procs]   # exit code 1 = do not start another agent
-agent-ops worktrees inventory [--table] [--json] [--no-cache]
-agent-ops worktrees register <path> --task ABC-123 --by <session|agent> [--note ...]
-agent-ops worktrees cleanup [--apply] [--limit N] [--no-cache]
+Hooks are Claude Code's own mechanism for feeding context to the agent, so nothing has to poll.
+
+```mermaid
+sequenceDiagram
+    participant Agent as Claude Code agent
+    participant CC as Claude Code
+    participant AO as agent-ops hook PreToolUse
+    participant Cap as capacity
+    Agent->>CC: start a subagent (Agent / Task tool)
+    CC->>AO: hook JSON on stdin (tool_name, session_id)
+    AO->>Cap: measure load, RAM, swap, disk
+    AO->>AO: subtract agents started in the last 3 min
+    alt free slots left
+        AO-->>CC: additionalContext "after this launch about N more fit"
+        CC->>Agent: subagent starts, note next to the tool result
+    else no free slot / overloaded
+        AO->>Cap: who uses the machine (top owners)
+        AO-->>CC: permissionDecision "ask" (or "deny") + reason with the top consumers
+        CC->>Agent: the user decides, the agent sees why
+    end
 ```
 
-- `capacity` — verdict "+N agents (bottleneck: CPU/memory/disk/swap)", then the top processes by CPU
-  and RSS and a per-owner sum. The owner is the repo/worktree found in the process cwd or command line,
-  or `[claude-code pid N]` for agent sessions without a project cwd.
-- `inventory` — summary by class, top-N by size; the full JSON goes to `<state_dir>/inventory.json`.
-- `register` — appends a line to `<state_dir>/worktrees.jsonl`; the inventory reports unregistered,
-  deleted and forgotten worktrees.
-- `cleanup` — a dry run by default: what would be removed, how much space, and a "needs a decision"
-  list with a ready-to-run command for each item (never executed by the tool).
+- **PreToolUse** on the subagent tool (`Agent|Task`): when no slot is free it answers `ask` (default)
+  or `deny` with the reason and the biggest consumers; otherwise it only adds "after this launch
+  about N more fit". Each allowed launch reserves a slot for `launch_grace_minutes`, so a burst of
+  launches cannot all pass on the same stale load reading.
+- **UserPromptSubmit / PostToolUse** (Bash and subagent tools): a short note *only when the state
+  changes* (freed up, at capacity, overloaded with the top consumers), at most once per
+  `interval_minutes` per session; PostToolUse looks at the machine at most every `check_seconds`.
+  If a shared base was modified after its sync, that is reported too.
+- Hooks fail open: any error means no output and exit code 0.
+
+Install:
+
+```bash
+agent-ops install-hooks --print                    # print the block, merge it yourself
+agent-ops install-hooks --apply --scope user       # merge into ~/.claude/settings.json (backup first)
+agent-ops install-hooks --apply --scope project    # .claude/settings.json of the current repo
+agent-ops install-hooks --remove --scope user      # take them out again
+```
+
+`--apply` keeps every other setting and hook, replaces only earlier agent-ops entries, validates the
+result (`jq` when available) and writes `settings.json.bak-<time>` first. The printed block:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Agent|Task",
+        "hooks": [{ "type": "command", "command": "agent-ops hook PreToolUse", "timeout": 20 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash|Agent|Task",
+        "hooks": [{ "type": "command", "command": "agent-ops hook PostToolUse", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "agent-ops hook UserPromptSubmit", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+(`install-hooks` writes the absolute path of the `agent-ops` it finds.)
+
+## MCP server
+
+```bash
+pipx install "agent-ops[mcp] @ git+https://github.com/LevDomasnih/agent-ops.git"   # Python 3.10+
+claude mcp add agent-ops -- agent-ops mcp                                         # Claude Code
+```
+
+Or in `.mcp.json` / any MCP client config:
+
+```json
+{ "mcpServers": { "agent-ops": { "command": "agent-ops", "args": ["mcp"] } } }
+```
+
+| Tool | What it does |
+| --- | --- |
+| `capacity` | slots, limiter, state (`available` / `full` / `overloaded`), metrics, top processes and owners |
+| `worktree_inventory` | all worktrees with class, size, MR/PR state; filter by `classes`; reuses a recent scan |
+| `worktree_register` | record path, task and author of a new worktree |
+| `worktree_cleanup` | dry run by default; removes only with `apply=true` **and** `confirm=true` |
+| `base_status` | shared bases: commit, prepared, read-only, files changed after sync |
+| `base_sync` | refresh a base; prepare only when hash files changed |
+| `base_link` / `base_unlink` | add / remove base symlinks in a working copy |
+
+Resource `agent-ops://capacity` (JSON) and prompts `before_launching_agents` and
+`clean_up_worktrees`. The server's instructions tell the agent when to call what. The optional
+dependency is the official [`mcp`](https://pypi.org/project/mcp/) SDK (1.x and 2.x both work).
+
+## Worktrees
+
+```mermaid
+stateDiagram-v2
+    [*] --> created: git worktree add
+    created --> registered: worktrees register
+    registered --> linked: base link
+    linked --> working
+    working --> mr_open: push + MR/PR
+    mr_open --> merged: merged / closed
+    merged --> cooling: < 24 h since last touch
+    cooling --> safe: rechecked right before removal
+    safe --> [*]: git worktree remove (no --force)
+
+    working --> decide: dirty / unpushed / no MR
+    merged --> decide: symlink donor, ignored files (.env), protected
+    decide --> [*]: a human runs the printed command
+```
+
+The cleanup decision for each worktree, in order:
+
+```mermaid
+flowchart TD
+    S["linked worktree"] --> B{"shared base or<br/>in worktrees.protect?"}
+    B -- yes --> P["protected / base: never removed"]
+    B -- no --> D{"other worktrees<br/>symlink into it?"}
+    D -- yes --> LD["link_donor: to decide"]
+    D -- no --> L{"locked?"}
+    L -- yes --> LK["locked: to decide"]
+    L -- no --> DI{"uncommitted changes?"}
+    DI -- yes --> DR["dirty: to decide"]
+    DI -- no --> IG{"ignored files outside<br/>safe_ignored (.env ...)?"}
+    IG -- yes --> IF["ignored_files: to decide"]
+    IG -- no --> DT{"detached HEAD?"}
+    DT -- yes --> DE["detached: to decide"]
+    DT -- no --> UP{"commits missing<br/>on the remote?"}
+    UP -- yes --> UN["unpushed: to decide"]
+    UP -- no --> MR{"MR/PR state"}
+    MR -- open --> OM["open_mr: to decide"]
+    MR -- "merged / closed,<br/>or HEAD in default branch" --> BU{"open in a process or<br/>touched < 24 h ago?"}
+    MR -- "none" --> NM["no_mr: to decide"]
+    MR -- "API error" --> MU["mr_unknown: to decide"]
+    BU -- yes --> W["busy / recent: wait"]
+    BU -- no --> R["removable"]
+```
+
+Other classes: `main` (the main clone), `prunable` (directory already gone), `broken` / `nongit`
+(`*-wt-*` dirs that are not worktrees), `external` (outside the inspected paths, never opened).
+
+### MR/PR providers
+
+| Provider | How | Config |
+| --- | --- | --- |
+| `gitlab` | REST API; token from `token_env` (default `GITLAB_TOKEN`), then macOS Keychain | `[providers.gitlab] host = "gitlab.example.com"` |
+| `github` | token from `GITHUB_TOKEN` / `GH_TOKEN` / Keychain, else the `gh` CLI and its login | `[providers.github]` (host defaults to `github.com`) |
+| none | conservative: removable only when HEAD is already in `origin/<default>` | - |
+
+Remotes are matched by host (`aliases` covers ssh host aliases). Tokens stay in memory and are never
+printed or written.
 
 ## Shared base
 
-Agents working in many worktrees of one repo should not install dependencies in each, and should not
-symlink them from each other's worktrees (those get cleaned up). A base is a detached worktree of the
-repo on a fresh `origin/main`, prepared once and shared:
+One detached worktree per repo, kept at `ref` (default `origin/main`), prepared once, and symlinked
+into every working copy with `agent-ops base link <worktree>`.
+
+- `base sync <name>`: fetch, check out, and run `prepare` only when the `hash_files` or the settings
+  changed (under `nice`, with a lock).
+- After each sync the linked dirs are made **read-only** (`chmod -R a-w`; the `writable` paths such
+  as `node_modules/.cache` stay writable), so a working copy cannot write into the base through its
+  symlink. The next sync restores write access first.
+- A fingerprint (directory and file mtimes/sizes down to `integrity_depth`) is taken after each
+  sync; `base status`, `base link` and the hooks report "changed after sync: <paths>".
+- `base link` never replaces a real directory, and warns about symlinks into other worktrees.
+
+Presets fill `links`, `hash_files` and `prepare`; any key you set wins:
+
+| preset | links | hash_files | prepare |
+| --- | --- | --- | --- |
+| `pnpm` | `node_modules` | `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `.npmrc` | `pnpm install --frozen-lockfile` |
+| `npm` | `node_modules` | `package-lock.json`, `package.json`, `.npmrc` | `npm ci` |
+| `yarn` | `node_modules` | `yarn.lock`, `package.json`, `.yarnrc.yml`, `.yarnrc` | `yarn install --frozen-lockfile` |
+| `python-venv` | `.venv` | `requirements*.txt`, `pyproject.toml`, `uv.lock`, `poetry.lock` | `python3 -m venv .venv` + `pip install -r requirements.txt` |
+| `custom` | `node_modules` | - | - |
+
+Example for a Nuxt app (pnpm, plus the generated `.nuxt` types):
 
 ```toml
 [bases.web]
-repo = "~/projects/web"                       # main clone
-# dir = "~/.cache/agent-ops/bases/web"        # default
-ref = "origin/main"
+preset = "pnpm"
+repo = "~/projects/web"
 links = ["node_modules", ".nuxt"]
-hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc"]
-commands = ["pnpm install --frozen-lockfile", "pnpm exec nuxi prepare"]
-env = ["CI=1"]
+hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc", "nuxt.config.ts"]
+prepare = ["corepack pnpm install --frozen-lockfile", "corepack pnpm exec nuxi prepare"]
+env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGISTRY_TOKEN}"]
 ```
 
-```bash
-agent-ops base sync web          # fetch, checkout ref (+ submodules); commands only if the hash changed
-agent-ops base link <worktree>   # symlink each `links` entry from the base into the working copy
-agent-ops base unlink <worktree> # remove symlinks that point into a base (nothing else)
-agent-ops base status
-```
+Secrets stay out of the config: `${VAR}` in `env` is expanded at run time.
 
-- `sync` runs `git fetch <remote> <branch>`, `checkout --force --detach` (the base is machine-managed:
-  tracked edits there are discarded, ignored files stay) and `submodule update --init --recursive`.
-  The commands run under `nice -n 10`, only when the hash of `hash_files` + the base settings differs
-  from the last successful run (or a `links` entry is missing, or `--force`). A lock file prevents
-  parallel syncs. Output goes to `<state_dir>/bases/<name>.log`.
-- `link` replaces an existing symlink, but never a real directory or file: move it away first.
-  The base is picked by the worktree's main clone, or with `--base`.
-- Bases are always protected from `cleanup` (class `base`). Prepare the base in a quiet moment:
-  working copies see `node_modules` change while `install` runs.
-- `env` values expand `${VAR}` at run time, so registry tokens stay out of the config file.
-- Bases are configured in the file only (no environment variables). If the repo pins a package
-  manager version (`packageManager`, `engines.pnpm`), run it through `corepack pnpm ...`.
+## Safety guarantees
 
-## Safe cleanup criteria
+- **Never `--force`.** Removal is `git worktree remove` + `git worktree prune`; anything git refuses
+  stays. Local branches are never deleted.
+- **Rechecked right before removal**: clean, no ignored files, no unpushed commits, MR/PR state
+  fetched again without cache, not touched recently, not open in a process, not a donor.
+- **Symlink donors stay**: a worktree that any other worktree or clone links into (node_modules,
+  .nuxt, build output, anything) is never removed first.
+- **Ignored files block removal**: `git worktree remove` deletes ignored files silently, so `.env`,
+  `*.tfstate` and similar keep a worktree in "to decide"; only their names are printed, never contents.
+- **`worktrees.protect`** paths/globs and shared bases are never removed.
+- **24 hours**: a worktree whose git metadata or any tracked file changed within `stale_hours` waits.
+- **Dry run by default**, in the CLI and in MCP (`apply` needs `confirm=true`).
+- **Unknown means no**: failed git/API calls classify a worktree as "to decide", never as removable.
+- Paths outside the roots and probe paths (e.g. macOS-protected folders) are never opened.
 
-`cleanup --apply` removes a worktree only when **all** of these hold:
+## Commands
 
-- it is a linked worktree, not a main clone, and not locked;
-- it is clean (`git status --porcelain`, ignoring `node_modules`/`.nuxt`) and not detached;
-- it has no ignored files outside `safe_ignored` (`git status --ignored`): `.env`, `.vault-pass`,
-  `*.tfstate` and the like would be deleted silently by `git worktree remove`; such worktrees are
-  listed for a human with the file **names** only;
-- it has no commits outside the remotes (`HEAD --not --remotes`), or HEAD equals the MR's sha;
-- its MR is merged or closed, **or** HEAD is already in `origin/<default branch>`
-  (without GitLab configured only the second condition applies);
-- nobody worked in it for `stale_hours` (mtime of `.git`, HEAD, index, the last commit and every
-  tracked file) and no process has its cwd inside it;
-- no other worktree or clone has a symlink pointing at it or inside it (`node_modules`, `.nuxt`,
-  `.output`, anything; scanned down to `link_scan_depth` directories), and it is not in `worktrees.protect`.
+| Command | |
+| --- | --- |
+| `agent-ops capacity [--json] [--top N] [--no-procs]` | free slots and consumers; exit 1 when 0 |
+| `agent-ops worktrees inventory [--table] [--json] [--no-cache]` | all worktrees, classes, sizes |
+| `agent-ops worktrees register <path> --task T --by WHO` | registry entry |
+| `agent-ops worktrees cleanup [--apply]` | dry run / remove the safe ones |
+| `agent-ops base status [--json]` / `sync <name> [--force]` / `link <wt>` / `unlink <wt>` | shared bases |
+| `agent-ops hook <Event>` | Claude Code hook handler (stdin JSON) |
+| `agent-ops install-hooks --print \| --apply \| --remove [--scope user\|project\|local]` | settings.json |
+| `agent-ops mcp` | MCP server on stdio |
+| `agent-ops config show` / `config migrate [--apply]` | effective settings / upgrade an old config |
 
-Right before each removal every condition is re-checked (the MR without cache, symlinks rescanned). Removal is
-`git worktree remove` **without `--force`**, followed by `git worktree prune`. Local branches are
-never deleted. Dirty worktrees, worktrees with ignored files, open MRs, unpushed commits, detached HEADs, branches without MR,
-symlink donors, locked, broken and non-git directories are only listed for a human.
+## Configuration
 
-## Limitations
+Precedence: defaults < `~/.config/agent-ops/config.toml` (or `$AGENT_OPS_CONFIG`) < environment
+variables `AGENT_OPS_<SECTION>_<KEY>` (lists split on `:` or `,`), plus `AGENT_OPS_LANG`. Every key is
+documented in [`config.example.toml`](config.example.toml). Output is English by default;
+`[general] lang = "ru"` switches to Russian.
 
-- **macOS** is the primary platform: memory uses `memory_pressure -Q` (free percentage) and
-  `sysctl` (`hw.memsize`, `vm.swapusage`, `hw.ncpu`); the token fallback uses Keychain (`security`).
-  Worktrees outside the roots and probe paths (e.g. in `~/Documents`) are not inspected because
-  macOS privacy prompts can block `git` there; they are reported as `external`.
-- **Linux**: `capacity` falls back to `/proc/meminfo` (`MemAvailable`, swap) and `os.cpu_count()`;
-  Keychain is unavailable, use `GITLAB_TOKEN`. Process ownership needs `lsof` and `ps`. Not tested
-  as thoroughly as macOS. Windows is not supported.
-- MR checks support GitLab only. No `git fetch` is done, so a stale `origin/<default>` makes the
-  verdict stricter, not looser.
-- Inventory is I/O heavy (git status + `du` per worktree): minutes for hundreds of worktrees.
-- There is no scheduler on purpose; never schedule `cleanup --apply`.
+A config from agent-ops 0.1 keeps working unchanged. `agent-ops config migrate` shows the rewrite to the
+current format (`[gitlab]` -> `[providers.gitlab]`, `commands` -> `prepare`), and `--apply` writes it after
+checking that the effective settings are identical, keeping `config.toml.bak-<time>`.
 
-## License
+## FAQ
 
-MIT
+**Does it work without Claude Code?** Yes. The CLI and the MCP server work with any agent or by hand;
+only the hooks are Claude Code specific.
 
----
+**Will it ever delete my work?** It removes only worktrees that are clean, pushed, merged (or in the
+default branch), untouched for 24 h and not referenced by symlinks, and it checks all of that again
+right before removing, without `--force`. Everything else gets a printed command for a human.
 
-# agent-ops (по-русски)
+**Why "ask" and not "deny" when the machine is full?** Capacity is an estimate; the human may know
+better. Set `[hooks] on_full = "deny"` (and/or `on_overload`) to make it strict.
 
-Навык Claude Code и небольшая CLI для работы многих агентов на одной машине:
+**The hook says 0 slots but the machine looks idle.** Agents started in the last
+`launch_grace_minutes` still count, because their load is not visible yet. `agent-ops capacity`
+shows the raw numbers.
 
-- **`capacity`** — сколько ещё агентов потянет машина прямо сейчас (загрузка CPU, свободная память,
-  своп, свободный диск) и какие репо/worktree/процессы её грузят.
-- **`worktrees`** — опись всех git worktree в корнях проектов (размер, грязный ли, неотправленные
-  коммиты, состояние MR, возраст, кто держит открытым), реестр «кто какой worktree создал» и
-  осторожная уборка, которая удаляет только доказуемо безопасное.
+**A tool needs to write into `node_modules`.** Add its cache path to `writable` in the base, point
+it elsewhere with its `*_CACHE_DIR` variable, or set `readonly = false` for that base.
 
-Только стандартная библиотека Python 3 (лучше 3.11+; на старых — встроенный разбор подмножества TOML).
-Вывод CLI — на русском.
+**Why is the inventory slow?** It runs `git status` and `du` over every worktree, under `nice`. MCP
+reuses a scan younger than 15 minutes unless asked for a fresh one.
 
-## Установка
+**Does it run `git fetch`?** Not during inventory. A stale `origin/<default>` only makes the verdict
+stricter. `base sync` fetches its own ref.
 
-```bash
-git clone <этот репо> ~/code/agent-ops
-~/code/agent-ops/install.sh
-```
+**Windows?** Not supported. WSL counts as Linux.
 
-`install.sh` делает симлинк `~/.claude/skills/agent-ops` → `<репо>/skill` (внутри `scripts/` ссылается
-обратно на репо), переносит существующий каталог навыка в `~/.claude/skills/agent-ops.bak-<дата>` и
-создаёт `~/.config/agent-ops/config.toml` из `config.example.toml`, если конфига ещё нет.
-Обновление — `git pull`. Обёртка `scripts/agent-ops` запускает всё под `nice -n 10`.
+## Contributing
 
-## Конфиг
-
-Порядок: встроенные умолчания < `~/.config/agent-ops/config.toml` (или `$AGENT_OPS_CONFIG`) <
-переменные окружения `AGENT_OPS_<СЕКЦИЯ>_<КЛЮЧ>` (списки через `:` или `,`). Все ключи — в
-[`config.example.toml`](config.example.toml):
-
-- `worktrees.roots` — где искать клоны и worktree (по умолчанию `~/projects`);
-  `extra_probe_paths` — где ещё могут лежать worktree (`/tmp` и т. п.); `marker` — шаблон имени
-  каталога worktree (`-wt-`); `stale_hours` — если в worktree работали за это время (24 ч), не удалять;
-  `safe_ignored` — игнорируемые имена, которые не мешают удалению; `task_pattern` — регулярка для `--task`; `protect` — пути/шаблоны,
-  которые уборка не трогает никогда; `link_scan_depth` — глубина поиска симлинков внутри worktree.
-- `gitlab.api_url` / `gitlab.host` — включают проверку MR; пусто — выключена, и «можно убрать»
-  только если HEAD уже в основной ветке origin. Токен — из `GITLAB_TOKEN` (`token_env`) или из
-  macOS Keychain (`keychain_service`); хранится только в памяти, не печатается.
-- `capacity.*` — CPU/память/диск на агента, резервы, правило свопа, потолок `max_agents`.
-- `general.decider` — для кого список «на решение …» (по умолчанию «владельца»);
-  `general.state_dir` — реестр, кэш MR и `inventory.json`.
-
-## Команды
-
-```bash
-agent-ops capacity [--top N] [--no-procs]   # код выхода 1 = нового агента не запускать
-agent-ops worktrees inventory [--table] [--json] [--no-cache]
-agent-ops worktrees register <путь> --task ABC-123 --by <сессия|агент> [--note ...]
-agent-ops worktrees cleanup [--apply] [--limit N] [--no-cache]
-```
-
-`cleanup` без `--apply` — сухой прогон: что удалится, сколько места освободится и список
-«на решение» с готовой командой на каждый пункт (сам инструмент её не выполняет).
-
-## Общая база
-
-Агенты в разных worktree одного репо не ставят зависимости в каждом и не берут их симлинком из чужих
-worktree (их убирает уборка). База — detached worktree репо на свежем `origin/main`, подготовленный
-один раз и общий для всех. Конфиг — секция `[bases.<имя>]` (пример выше): `repo` — основной клон,
-`dir` — каталог базы (по умолчанию `~/.cache/agent-ops/bases/<имя>`), `ref`, `links` — что ставить
-симлинками, `hash_files` — от чего зависит подготовка, `commands` — команды подготовки, `env`.
-
-```bash
-agent-ops base sync <имя>        # fetch, checkout ref (+ сабмодули); команды — только если сменился хэш
-agent-ops base link <worktree>   # симлинки links из базы в рабочую копию
-agent-ops base unlink <worktree> # снять симлинки, ведущие в базу (больше ничего)
-agent-ops base status
-```
-
-- `sync`: `git fetch <remote> <ветка>`, `checkout --force --detach` (база управляется инструментом:
-  правки отслеживаемых файлов в ней выбрасываются, игнорируемые остаются), `submodule update --init
-  --recursive`. Команды — под `nice -n 10` и только если хэш `hash_files` + настроек базы отличается
-  от прошлого успешного запуска (или нет чего-то из `links`, или `--force`). Блокировка не даёт
-  запустить два sync сразу. Лог — `<state_dir>/bases/<имя>.log`.
-- `link` заменяет существующий симлинк, но не настоящий каталог или файл — его сначала убрать.
-  База выбирается по основному клону worktree или через `--base`.
-- База всегда защищена от `cleanup` (класс `base`). Готовить базу в спокойный момент: пока идёт
-  `install`, рабочие копии видят меняющийся `node_modules`.
-- В `env` раскрываются `${VAR}` во время запуска — токены реестров не попадают в файл конфига.
-- Базы задаются только в файле конфига (без переменных окружения). Если репо закрепляет версию
-  менеджера пакетов (`packageManager`, `engines.pnpm`), запускать через `corepack pnpm ...`.
-
-## Критерии безопасной уборки
-
-`cleanup --apply` удаляет worktree, только если выполнено **всё**: linked worktree (не основной клон),
-не locked; чистый (`git status --porcelain` без `node_modules`/`.nuxt`) и не detached; нет коммитов вне
-remote (или HEAD совпадает с sha MR); MR merged/closed **или** HEAD уже в `origin/<основная ветка>`
-(без GitLab — только второе); нет игнорируемых файлов вне `safe_ignored` (`.env`, `.vault-pass`,
-`*.tfstate` и т. п. `git worktree remove` удалил бы молча — такие worktree идут человеку, в выводе
-только имена файлов); никто не работал в нём `stale_hours` (mtime `.git`, HEAD, index, коммита и
-отслеживаемых файлов), ни один процесс не стоит в нём (cwd); ни один
-другой worktree или клон не ссылается на него или внутрь него симлинком (`node_modules`, `.nuxt`,
-`.output` — любой); его нет в `worktrees.protect`.
-
-Перед каждым удалением всё перепроверяется (MR — без кэша, симлинки — заново). Удаление — `git worktree remove`
-**без `--force`**, затем `git worktree prune`. Локальные ветки не удаляются. Грязные, с игнорируемыми файлами, с открытым MR,
-с неотправленными коммитами, detached, ветки без MR, доноры симлинков, locked, битые и не-git
-каталоги только попадают в список для человека.
-
-## Ограничения
-
-- Основная платформа — **macOS**: память через `memory_pressure -Q` и `sysctl` (`hw.memsize`,
-  `vm.swapusage`, `hw.ncpu`), токен — через Keychain (`security`). Worktree вне корней и путей проверки
-  (например, в `~/Documents`) не открываются — там macOS может повесить `git` на диалоге доступа;
-  они идут в класс `external`.
-- **Linux**: `capacity` берёт `/proc/meminfo` (`MemAvailable`, своп) и `os.cpu_count()`; Keychain нет —
-  только `GITLAB_TOKEN`; для владельцев процессов нужны `lsof` и `ps`. Проверено меньше, чем macOS.
-  Windows не поддерживается.
-- MR — только GitLab. `git fetch` не делается: устаревший `origin/<основная>` делает оценку строже.
-- Опись тяжёлая по диску (git status + `du` на каждый worktree): минуты на сотни worktree.
-- Расписания нет намеренно; `cleanup --apply` по расписанию не ставить.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).

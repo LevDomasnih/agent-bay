@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
+
+## [0.2.0] - 2026-12-06
+
+### Added
+- Installable package `agent_ops` with the `agent-ops` entry point (`pyproject.toml`); the checkout
+  wrapper `scripts/agent-ops` and the Claude Code skill keep working.
+- Linux support: load from `/proc/loadavg`, memory and swap from `/proc/meminfo`, memory pressure
+  (PSI) from `/proc/pressure/memory` as an "overloaded" signal, process cwd from `/proc`. Windows is
+  reported as unsupported.
+- `capacity --json` and a structured verdict: `slots`, `limiter`, `state`
+  (`available` / `full` / `overloaded`), metrics, top processes and owners.
+- MR/PR providers: `gitlab` (API, token from env or macOS Keychain) and `github` (token or the `gh`
+  CLI). Without a provider cleanup stays conservative (HEAD in the default branch only).
+- Shared base presets: `pnpm`, `npm`, `yarn`, `python-venv`, `custom`.
+- Shared base protection: linked dirs are read-only after each sync (`readonly`, `writable`
+  exceptions for tool caches), a post-sync fingerprint reported by `base status`, `base link` and the
+  hooks when the base changed, and a `base link` warning about symlinks into other worktrees.
+- MCP server `agent-ops mcp` (optional extra `agent-ops[mcp]`): tools `capacity`,
+  `worktree_inventory`, `worktree_register`, `worktree_cleanup` (dry run unless `apply` and
+  `confirm`), `base_status`, `base_sync`, `base_link`, `base_unlink`; resource `agent-ops://capacity`;
+  prompts.
+- Claude Code hooks `agent-ops hook <Event>`: PreToolUse on the subagent tool answers ask/deny with
+  the top consumers when no slot is free (launches reserve a slot for a grace period); throttled
+  UserPromptSubmit/PostToolUse notes when capacity frees up, fills up or overloads.
+- `agent-ops install-hooks --print | --apply | --remove` with backup and validation.
+- `agent-ops config show` and `config migrate [--apply]`.
+- English output by default, Russian with `[general] lang = "ru"`.
+- README rewrite with diagrams, `README.ru.md`, CONTRIBUTING, CI on macOS and Ubuntu.
+
+### Changed
+- Config format version 2: `[gitlab]` -> `[providers.gitlab]` (+ `[providers] cache_ttl`,
+  `http_workers`), `[bases.*] commands` -> `prepare`, `[general] lang`, new `[hooks]` section.
+  Version-1 files keep working (read with `lang = "ru"`); `config migrate --apply` rewrites them
+  with a backup. Existing shared bases stay valid (same preparation hash).
+- Default `state_dir` is `$XDG_STATE_HOME/agent-ops` (`~/.local/state/agent-ops`).
+
+## [0.1.0]
+
+- `capacity`, `worktrees inventory | register | cleanup`, `base sync | link | unlink | status`,
+  Claude Code skill.
