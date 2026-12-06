@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.python }}" = "3.9" ]; then pip install -e .; else pip install -e '.[mcp]'; fi
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: CLI smoke test
+        run: |
+          agent-ops --version
+          agent-ops capacity --no-procs --json > /dev/null || [ $? -eq 1 ]
+          echo '{"session_id":"ci","tool_name":"Agent"}' | agent-ops hook PreToolUse
+          agent-ops install-hooks --print > /dev/null
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check .
