@@ -1,0 +1,5 @@
+#!/bin/bash
+# Entry point: agent-ops capacity | worktrees inventory|register|cleanup
+# Runs under nice so the inventory (git status + du on hundreds of worktrees) does not fight agents.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+exec nice -n 10 python3 "$here/agent_ops.py" "$@"

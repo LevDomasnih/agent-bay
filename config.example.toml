@@ -1,0 +1,61 @@
+# agent-ops configuration.
+# Copy to ~/.config/agent-ops/config.toml (or point $AGENT_OPS_CONFIG at another file).
+# Every key is optional; the values below are the built-in defaults unless marked "example".
+# Any key can also be set with an environment variable AGENT_OPS_<SECTION>_<KEY>,
+# e.g. AGENT_OPS_WORKTREES_ROOTS="~/src:~/work" (lists are split on ":" or ",").
+
+[worktrees]
+# Directories scanned (depth 4) for git clones and their worktrees.
+roots = ["~/projects"]
+# Linked worktrees outside the roots are probed only under these prefixes; anything else is
+# reported as "external" and never touched (macOS privacy prompts can hang git in ~/Documents etc.).
+extra_probe_paths = ["/tmp", "/private/tmp", "/private/var/folders"]
+# Naming convention for worktree directories: <repo><marker><task>, e.g. app-wt-ABC-123.
+marker = "-wt-"
+# A worktree changed less than this many hours ago is never removed.
+stale_hours = 2.0
+# Registered worktrees idle longer than this (and without an open MR) are reported as forgotten.
+forgotten_hours = 72.0
+# Untracked/changed paths under these names do not make a worktree dirty.
+ignored_dirty = ["node_modules", ".nuxt"]
+# Regex for --task in `worktrees register`; empty disables the check. Example: "ABC-\\d+"
+task_pattern = ""
+# Paths or globs cleanup never removes (anything under them is protected too).
+# protect = ["~/projects/app-wt-shared-cache", "~/projects/*-wt-keep-*"]   # example
+protect = []
+# A worktree that any other worktree/clone symlinks into (node_modules, .nuxt, .output, ...) is a
+# "donor" and is never removed. Symlinks are searched down to this directory depth.
+link_scan_depth = 3
+git_workers = 6
+
+[gitlab]
+# Optional. Without a host, MR checks are off and a worktree counts as removable only when its
+# HEAD is already in origin/<default branch>.
+# api_url = "https://gitlab.example.com/api/v4"   # example
+# host = "gitlab.example.com"                     # example; derived from api_url when empty
+api_url = ""
+host = ""
+# Token lookup: the environment variable named by token_env first, then (macOS only) the
+# Keychain generic password with this service name:
+#   security add-generic-password -s gitlab.example.token -a "$USER" -w   # example
+keychain_service = ""
+token_env = "GITLAB_TOKEN"
+mr_cache_ttl = 900          # seconds
+http_workers = 8
+
+[capacity]
+cpu_per_agent = 1.5         # cores one agent is expected to use
+cpu_usable_fraction = 0.9   # share of cores agents may fill (load average is compared to it)
+mem_pct_per_agent = 8       # % of RAM per agent
+mem_reserve_pct = 15        # % of RAM always kept free
+disk_gb_per_agent = 2
+disk_reserve_gb = 25        # below this much free disk nothing new starts
+swap_limit_mb = 6144        # swap used above this ...
+swap_min_free_pct = 25      # ... with free RAM below this % = "already lagging", verdict 0
+max_agents = 10             # upper bound of the verdict
+
+[general]
+# Who decides on non-safe worktrees: printed as «на решение <decider>» (genitive in Russian).
+decider = "владельца"
+# Registry, MR cache and inventory.json live here.
+state_dir = "~/.claude/agent-ops"
