@@ -4,10 +4,16 @@
 # Any key can also be set with an environment variable AGENT_OPS_<SECTION>_<KEY>,
 # e.g. AGENT_OPS_WORKTREES_ROOTS="~/src:~/work" (lists are split on ":" or ",").
 
+[general]
+config_version = 2
+lang = "en"                 # output language: "en" or "ru"
+decider = ""                # who decides on worktrees that are not safe to remove; empty = "the owner"
+state_dir = "~/.local/state/agent-ops"   # registry, inventory, caches, hook state
+
 [worktrees]
 # Directories scanned (depth 4) for git clones and their worktrees.
 roots = ["~/projects"]
-# Linked worktrees outside the roots are probed only under these prefixes; anything else is
+# Linked worktrees outside the roots are inspected only under these prefixes; anything else is
 # reported as "external" and never touched (macOS privacy prompts can hang git in ~/Documents etc.).
 extra_probe_paths = ["/tmp", "/private/tmp", "/private/var/folders"]
 # Naming convention for worktree directories: <repo><marker><task>, e.g. app-wt-ABC-123.
@@ -15,37 +21,22 @@ marker = "-wt-"
 # A worktree someone worked in during the last N hours is never removed (mtime of .git, HEAD,
 # index, the commit and every tracked file).
 stale_hours = 24.0
-# Registered worktrees idle longer than this (and without an open MR) are reported as forgotten.
+# Registered worktrees idle longer than this (and without an open MR/PR) are reported as forgotten.
 forgotten_hours = 72.0
 # Untracked/changed paths under these names do not make a worktree dirty.
 ignored_dirty = ["node_modules", ".nuxt"]
 # Ignored files (git status --ignored) under any other name block removal and are listed by name
-# only: `git worktree remove` deletes ignored files silently (.env, .vault-pass, *.tfstate, ...).
+# only: `git worktree remove` deletes ignored files silently (.env, *.tfstate, ...).
 safe_ignored = ["node_modules", ".nuxt", ".output", "dist", ".turbo", "__pycache__", ".venv"]
 # Regex for --task in `worktrees register`; empty disables the check. Example: "ABC-\\d+"
 task_pattern = ""
-# Paths or globs cleanup never removes (anything under them is protected too).
-# protect = ["~/projects/app-wt-shared-cache", "~/projects/*-wt-keep-*"]   # example
+# Paths or globs cleanup never removes (anything under them is protected too). Example:
+# protect = ["~/projects/app-wt-shared-cache", "~/projects/*-wt-keep-*"]
 protect = []
-# A worktree that any other worktree/clone symlinks into (node_modules, .nuxt, .output, ...) is a
-# "donor" and is never removed. Symlinks are searched down to this directory depth.
+# A worktree that any other worktree/clone symlinks into is a "donor" and is never removed.
+# Symlinks are searched down to this directory depth.
 link_scan_depth = 3
 git_workers = 6
-
-[gitlab]
-# Optional. Without a host, MR checks are off and a worktree counts as removable only when its
-# HEAD is already in origin/<default branch>.
-# api_url = "https://gitlab.example.com/api/v4"   # example
-# host = "gitlab.example.com"                     # example; derived from api_url when empty
-api_url = ""
-host = ""
-# Token lookup: the environment variable named by token_env first, then (macOS only) the
-# Keychain generic password with this service name:
-#   security add-generic-password -s gitlab.example.token -a "$USER" -w   # example
-keychain_service = ""
-token_env = "GITLAB_TOKEN"
-mr_cache_ttl = 900          # seconds
-http_workers = 8
 
 [capacity]
 cpu_per_agent = 1.5         # cores one agent is expected to use
@@ -54,24 +45,57 @@ mem_pct_per_agent = 8       # % of RAM per agent
 mem_reserve_pct = 15        # % of RAM always kept free
 disk_gb_per_agent = 2
 disk_reserve_gb = 25        # below this much free disk nothing new starts
+disk_path = ""              # filesystem to check; empty = first worktree root, else home
 swap_limit_mb = 6144        # swap used above this ...
 swap_min_free_pct = 25      # ... with free RAM below this % = "already lagging", verdict 0
+psi_some_limit = 20.0       # Linux: memory pressure (PSI some avg10, %) above this = lagging
 max_agents = 10             # upper bound of the verdict
 
-# Shared bases (see README, "Shared base"): one always-fresh worktree per repo that working copies
-# symlink node_modules/.nuxt/... from via `agent-ops base link`. Example:
+[hooks]
+agent_tools = ["Agent", "Task"]   # tool names that start subagents in Claude Code
+on_full = "ask"             # PreToolUse when no slot is free: "ask", "deny" or "allow"
+on_overload = "ask"         # ... when the machine already lags (swap / memory pressure)
+launch_grace_minutes = 3.0  # a just-started agent counts against free slots for this long
+interval_minutes = 10.0     # at most one "freed up / at capacity / overloaded" note per session per N min
+check_seconds = 60.0        # PostToolUse looks at the machine at most this often per session
+measure_ttl_seconds = 30.0  # one capacity snapshot is shared by all sessions for this long
+top = 3                     # consumers named in a hint
+
+[providers]
+cache_ttl = 900             # seconds MR/PR states are cached
+http_workers = 8
+
+# MR/PR providers are optional. Without one, a worktree counts as removable only when its HEAD is
+# already in origin/<default branch>. Examples:
+#
+# [providers.gitlab]
+# host = "gitlab.example.com"
+# api_url = ""                         # default https://<host>/api/v4
+# aliases = []                         # other host names used in remotes (ssh aliases)
+# token_env = "GITLAB_TOKEN"           # read from this environment variable first ...
+# keychain_service = ""                # ... then (macOS) from this Keychain generic password:
+#                                      # security add-generic-password -s gitlab.example.token -a "$USER" -w
+#
+# [providers.github]
+# host = "github.com"
+# api_url = ""                         # default https://api.github.com (GitHub Enterprise: https://<host>/api/v3)
+# token_env = "GITHUB_TOKEN"           # GH_TOKEN works too; without a token the `gh` CLI is used
+# use_gh = true
+
+# Shared bases: one always-fresh worktree per repo that working copies symlink their dependency dirs
+# from (`agent-ops base link`). Presets: pnpm, npm, yarn, python-venv, custom. Keys set here win over
+# the preset. Example:
+#
 # [bases.web]
+# preset = "pnpm"
 # repo = "~/projects/web"                      # main clone (required)
 # dir = "~/.cache/agent-ops/bases/web"         # default
 # ref = "origin/main"
 # submodules = true
-# links = ["node_modules", ".nuxt"]
+# links = ["node_modules"]
 # hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc"]
-# commands = ["pnpm install --frozen-lockfile", "pnpm exec nuxi prepare"]
-# env = ["CI=1", "npm_config_//npm.example.com/:_authToken=${NPM_TOKEN}"]   # ${VAR} is expanded at run time
-
-[general]
-# Who decides on non-safe worktrees: printed as «на решение <decider>» (genitive in Russian).
-decider = "владельца"
-# Registry, MR cache and inventory.json live here.
-state_dir = "~/.claude/agent-ops"
+# prepare = ["pnpm install --frozen-lockfile"]
+# env = ["CI=1", "NODE_AUTH_TOKEN=${MY_REGISTRY_TOKEN}"]   # ${VAR} is expanded at run time
+# readonly = true                              # chmod -R a-w the links after each sync
+# writable = ["node_modules/.cache", "node_modules/.vite", "node_modules/.vitest"]
+# integrity_depth = 2                          # directory depth recorded in the post-sync fingerprint

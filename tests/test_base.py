@@ -36,12 +36,14 @@ dir = "{self.base_dir}"
 ref = "origin/main"
 links = ["node_modules", ".nuxt"]
 hash_files = ["lock.txt"]
-commands = ["mkdir -p node_modules .nuxt && echo run >> {self.counter}"]
+commands = ["mkdir -p node_modules/pkg .nuxt && touch node_modules/pkg/index.js .nuxt/tsconfig.json",
+            "echo run >> {self.counter}"]
 """)
         self.wt = self.root / "app-wt-task"
         run("git", "-C", str(self.main), "worktree", "add", "-q", "-b", "task/x", str(self.wt), env=self.genv)
 
     def tearDown(self):
+        subprocess.run(["chmod", "-R", "u+w", str(self.tmp)])   # the base is read-only after sync
         subprocess.run(["rm", "-rf", str(self.tmp)])
 
     def commit_push(self, msg):
@@ -49,13 +51,16 @@ commands = ["mkdir -p node_modules .nuxt && echo run >> {self.counter}"]
         run("git", "commit", "-qm", msg, cwd=self.main, env=self.genv)
         run("git", "push", "-q", "origin", "HEAD:main", cwd=self.main, env=self.genv)
 
-    def agent_ops(self, *args):
+    def agent_ops(self, *args, check=True):
         env = dict(self.genv, AGENT_OPS_CONFIG=str(self.config),
                    AGENT_OPS_WORKTREES_ROOTS=str(self.root),
                    AGENT_OPS_WORKTREES_STALE_HOURS="0",
                    AGENT_OPS_WORKTREES_EXTRA_PROBE_PATHS="",   # the base must be recognised on its own
                    AGENT_OPS_GENERAL_STATE_DIR=str(self.tmp / "state"))
-        return run(sys.executable, str(SCRIPT), *args, cwd=self.tmp, env=env)
+        if check:
+            return run(sys.executable, str(SCRIPT), *args, cwd=self.tmp, env=env)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.tmp, env=env, capture_output=True,
+                              text=True)
 
     def runs(self):
         return self.counter.read_text().count("run") if self.counter.exists() else 0
@@ -100,6 +105,54 @@ commands = ["mkdir -p node_modules .nuxt && echo run >> {self.counter}"]
         self.assertEqual(p.returncode, 1)
         self.assertTrue((self.wt / "node_modules").is_dir() and not (self.wt / "node_modules").is_symlink())
         self.assertTrue((self.wt / ".nuxt").is_symlink())
+
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file permissions")
+    def test_base_is_read_only_through_links(self):
+        self.agent_ops("base", "sync", "app")
+        self.agent_ops("base", "link", str(self.wt))
+        nm = self.wt / "node_modules"
+        with self.assertRaises(OSError):                      # the incident: copying into a linked dir
+            (nm / "node_modules").mkdir()
+        with self.assertRaises(OSError):
+            (self.wt / ".nuxt" / "tsconfig.json").write_text("{}")
+        (nm / ".cache" / "tool").mkdir(parents=True)          # writable exception for tool caches
+        st = json.loads(self.agent_ops("base", "status", "--json"))[0]
+        self.assertTrue(st["locked"])
+        self.assertEqual(st["integrity"]["changed_count"], 0)
+        (self.main / "lock.txt").write_text("v3\n")         # the next sync unlocks before preparing
+        self.commit_push("lock v3")
+        self.agent_ops("base", "sync", "app")
+        self.assertEqual(self.runs(), 2)
+        self.assertTrue(json.loads(self.agent_ops("base", "status", "--json"))[0]["locked"])
+
+    def test_integrity_reports_changes_after_sync(self):
+        cfg = self.config.read_text().replace('ref = "origin/main"', 'ref = "origin/main"\nreadonly = false')
+        self.config.write_text(cfg)
+        self.agent_ops("base", "sync", "app")
+        self.agent_ops("base", "link", str(self.wt))
+        (self.wt / "node_modules" / "node_modules").mkdir()          # written through the symlink
+        os.utime(self.base_dir / ".nuxt" / "tsconfig.json", (1, 1))  # overwritten file
+        st = json.loads(self.agent_ops("base", "status", "--json"))[0]
+        self.assertFalse(st["locked"])
+        changed = st["integrity"]["changed"]
+        self.assertIn("node_modules/node_modules", changed)
+        self.assertIn(".nuxt/tsconfig.json", changed)
+        self.assertIn("base sync app --force", self.agent_ops("base", "status"))
+        self.agent_ops("base", "sync", "app", "--force")              # a fresh fingerprint after repair
+        st = json.loads(self.agent_ops("base", "status", "--json"))[0]
+        self.assertEqual(st["integrity"]["changed_count"], 0)
+
+    def test_link_warns_about_foreign_worktree_links(self):
+        self.agent_ops("base", "sync", "app")
+        other = self.root / "app-wt-other"
+        run("git", "-C", str(self.main), "worktree", "add", "-q", "-b", "task/o", str(other), env=self.genv)
+        (other / "dist").mkdir()
+        os.symlink(other / "dist", self.wt / "dist")
+        p = self.agent_ops("base", "link", str(self.wt), check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("app-wt-other", p.stderr)
+        self.assertIn("dist", p.stderr)
 
 
 if __name__ == "__main__":

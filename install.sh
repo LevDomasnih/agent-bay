@@ -36,9 +36,10 @@ fi
 if [ ! -e "$config" ]; then
   mkdir -p "$(dirname "$config")"
   cp "$repo/config.example.toml" "$config"
-  echo "created $config from config.example.toml — set worktrees.roots (and [gitlab] if you use it)"
+  echo "created $config from config.example.toml - set worktrees.roots (and [providers.*] if you use them)"
 else
   echo "config: $config (kept)"
 fi
 
 echo "try: $dest/scripts/agent-ops capacity"
+echo "hooks: $repo/scripts/agent-ops install-hooks --print   (MCP: pip install '$repo[mcp]', then agent-ops mcp)"
