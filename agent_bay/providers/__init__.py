@@ -9,7 +9,7 @@ Result shape: {"state": "opened" | "merged" | "closed" | "none" | "error", "iid"
 import re
 import threading
 
-from agent_ops import config
+from agent_bay import config
 
 _instances = None
 _lock = threading.Lock()
@@ -31,8 +31,8 @@ def configured():
     global _instances
     with _lock:
         if _instances is None:
-            from agent_ops.providers.github import GitHub
-            from agent_ops.providers.gitlab import GitLab
+            from agent_bay.providers.github import GitHub
+            from agent_bay.providers.gitlab import GitLab
             classes = {"gitlab": GitLab, "github": GitHub}
             S = config.get()
             _instances = {n: classes[n](S.providers[n]) for n in classes if n in S.providers}

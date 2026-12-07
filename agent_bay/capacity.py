@@ -5,8 +5,8 @@ import re
 import time
 from pathlib import Path
 
-from agent_ops import config, sysinfo
-from agent_ops.util import rel, root_of, tilde, wt_dirs
+from agent_bay import config, sysinfo
+from agent_bay.util import rel, root_of, tilde, wt_dirs
 
 LIMITERS = ("cpu", "memory", "disk", "swap", "memory_pressure")
 

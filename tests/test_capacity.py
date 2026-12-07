@@ -6,7 +6,7 @@ import unittest
 
 from helpers import IsolatedConfig
 
-from agent_ops import capacity, config, sysinfo
+from agent_bay import capacity, config, sysinfo
 
 MEMINFO = """MemTotal:       16303428 kB
 MemFree:          812344 kB

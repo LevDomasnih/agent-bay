@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from agent_ops import config
+from agent_bay import config
 
 HOME = Path.home()
 GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_OPTIONAL_LOCKS="0")
@@ -63,9 +63,16 @@ def gb(kb):
     return round((kb or 0) / 1048576, 1)
 
 
+def shown(p):
+    """A path as printed. In demo fixture mode (the docs/demo recordings only) paths under $HOME are
+    shortened to ~/..., so the recorded lines fit the frame; normal output is unchanged."""
+    from agent_bay import sysinfo
+    return tilde(p) if sysinfo.fixture() else str(p)
+
+
 def q(p):
     """Shell-quote a path for printed commands."""
-    p = str(p)
+    p = shown(p)
     return p if re.fullmatch(r"[A-Za-z0-9_./~@+-]+", p) else "'" + p.replace("'", "'\\''") + "'"
 
 

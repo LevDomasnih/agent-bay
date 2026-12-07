@@ -1,14 +1,16 @@
-# agent-ops configuration.
-# Copy to ~/.config/agent-ops/config.toml (or point $AGENT_OPS_CONFIG at another file).
+# agent-bay configuration.
+# Copy to ~/.config/agent-bay/config.toml (or point $AGENT_BAY_CONFIG at another file).
 # Every key is optional; the values below are the built-in defaults unless marked "example".
-# Any key can also be set with an environment variable AGENT_OPS_<SECTION>_<KEY>,
-# e.g. AGENT_OPS_WORKTREES_ROOTS="~/src:~/work" (lists are split on ":" or ",").
+# Any key can also be set with an environment variable AGENT_BAY_<SECTION>_<KEY>,
+# e.g. AGENT_BAY_WORKTREES_ROOTS="~/src:~/work" (lists are split on ":" or ",").
+# Upgrading from agent-ops (the name before 0.3): ~/.config/agent-ops/config.toml and AGENT_OPS_*
+# variables are still read while the agent-bay ones are missing.
 
 [general]
 config_version = 2
 lang = "en"                 # output language: "en" or "ru"
 decider = ""                # who decides on worktrees that are not safe to remove; empty = "the owner"
-state_dir = "~/.local/state/agent-ops"   # registry, inventory, caches, hook state
+state_dir = "~/.local/state/agent-bay"   # registry, inventory, caches, hook state
 
 [worktrees]
 # Directories scanned (depth 4) for git clones and their worktrees.
@@ -83,13 +85,13 @@ http_workers = 8
 # use_gh = true
 
 # Shared bases: one always-fresh worktree per repo that working copies symlink their dependency dirs
-# from (`agent-ops base link`). Presets: pnpm, npm, yarn, python-venv, custom. Keys set here win over
+# from (`agent-bay base link`). Presets: pnpm, npm, yarn, python-venv, custom. Keys set here win over
 # the preset. Example:
 #
 # [bases.web]
 # preset = "pnpm"
 # repo = "~/projects/web"                      # main clone (required)
-# dir = "~/.cache/agent-ops/bases/web"         # default
+# dir = "~/.cache/agent-bay/bases/web"         # default
 # ref = "origin/main"
 # submodules = true
 # links = ["node_modules"]
@@ -104,7 +106,7 @@ http_workers = 8
 #   (`pnpm install --frozen-lockfile --offline --store-dir <store>`, or `npm ci --offline --cache <store>`)
 #   and then link_prepare there; node_modules/.nuxt are real dirs. yarn: set install_command.
 #   link: `base link` symlinks `links` from the base (read-only, see above).
-# store_dir = "~/.cache/agent-ops/stores/web"  # default; same filesystem as the worktrees
+# store_dir = "~/.cache/agent-bay/stores/web"  # default; same filesystem as the worktrees
 # link_prepare = ["pnpm exec nuxi prepare"]    # default: prepare without the install commands
 # install_command = ""                         # own install command; {store} = the store dir
 # allow_online = false                         # true: packages missing in the store come from the registry

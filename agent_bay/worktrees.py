@@ -8,9 +8,9 @@ import sys
 import time
 from pathlib import Path
 
-from agent_ops import config, providers, sysinfo
-from agent_ops.i18n import t
-from agent_ops.util import base_of_path, gb, git, probe_ok, q, real, rel, sh, wt_dirs
+from agent_bay import config, providers, sysinfo
+from agent_bay.i18n import t
+from agent_bay.util import base_of_path, gb, git, probe_ok, q, real, rel, sh, wt_dirs
 
 SKIP_DIRS = {"node_modules", ".nuxt", ".output", "dist", "vendor", ".cache", "__pycache__", ".venv"}
 DECISION_CLASSES = ("dirty", "ignored_files", "open_mr", "unpushed", "detached", "no_mr", "link_donor", "locked",
@@ -174,6 +174,9 @@ def tracked_mtime(path):
 
 
 def du_kb(path):
+    f = sysinfo.fixture()
+    if f and os.path.basename(str(path)) in (f.get("sizes_kb") or {}):
+        return int(f["sizes_kb"][os.path.basename(str(path))])
     rc, out = sh(["du", "-sk", str(path)], timeout=900)
     try:
         return int(out.split()[0])
@@ -471,7 +474,7 @@ def classify(r, now, busy, donors):
 
 
 def manual_command(r):
-    """A ready command for a human; agent-ops never runs it."""
+    """A ready command for a human; agent-bay never runs it."""
     p, m = q(r["path"]), q(r.get("main") or "")
     c = r["class"]
     mr = r.get("mr") or {}

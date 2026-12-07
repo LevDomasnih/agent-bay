@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Scene (d) of the README recordings: a scripted agent session that starts three subagents.
+
+The chat lines are scripted; the hook answers are real: each launch is passed to
+`agent-bay hook PreToolUse` exactly as Claude Code would pass it. Run after `source <demo>/.bay/env.sh`.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+
+DIM, BOLD, GREEN, YELLOW, CYAN, MAGENTA, RESET = ("\033[2m", "\033[1m", "\033[32m", "\033[33m", "\033[36m",
+                                                  "\033[35m", "\033[0m")
+WIDTH = 104
+PAUSE = float(os.environ.get("DEMO_PAUSE", "0.9"))
+
+
+def say(who, color, text, indent=9):
+    lines = textwrap.wrap(text, WIDTH - indent)
+    print(f"{color}{BOLD}{who:<7}{RESET}  {lines[0]}")
+    for ln in lines[1:]:
+        print(" " * indent + ln)
+    sys.stdout.flush()
+    time.sleep(PAUSE)
+
+
+def hook(task, env):
+    event = {"session_id": "demo", "hook_event_name": "PreToolUse", "tool_name": "Agent",
+             "tool_input": {"description": task, "prompt": f"Implement {task}"}}
+    p = subprocess.run(["agent-bay", "hook", "PreToolUse"], input=json.dumps(event), capture_output=True,
+                       text=True, env=env)
+    out = json.loads(p.stdout or "{}").get("hookSpecificOutput", {})
+    return out.get("permissionDecision"), out.get("permissionDecisionReason") or out.get("additionalContext", "")
+
+
+def short(reason):
+    """The hook reason without the metrics list, so the scene stays readable."""
+    reason = reason.replace("agent-bay: ", "")
+    head, _, rest = reason.partition(" Limit: ")
+    consumers = rest.partition("Biggest consumers: ")[2].partition(". Options")[0]
+    if consumers:
+        top = "; ".join(c.split(" (")[0] for c in consumers.split("; ")[:2])
+        return f"{head} Biggest consumers: {top}."
+    return head
+
+
+def main():
+    env = dict(os.environ, AGENT_BAY_GENERAL_STATE_DIR=tempfile.mkdtemp(prefix="agent-bay-demo-state-"))
+    print(f"{DIM}scripted agent session; hook answers come from agent-bay{RESET}\n")
+    time.sleep(PAUSE)
+    say("you", CYAN, "Implement ABC-151, ABC-152 and ABC-153 in parallel, one subagent each.")
+    for task in ("ABC-151", "ABC-152", "ABC-153"):
+        say("agent", MAGENTA, f"Starting a subagent for {task}")
+        decision, reason = hook(task, env)
+        if decision in ("ask", "deny"):
+            say("hook", YELLOW, f"{decision}: {short(reason)}")
+            say("agent", MAGENTA, f"No room right now: {task} waits until one of the running agents finishes.")
+            break
+        say("hook", GREEN, short(reason))
+
+
+if __name__ == "__main__":
+    main()

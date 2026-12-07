@@ -30,10 +30,21 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
         run: |
-          agent-ops --version
-          agent-ops capacity --no-procs --json > /dev/null || [ $? -eq 1 ]
-          echo '{"session_id":"ci","tool_name":"Agent"}' | agent-ops hook PreToolUse
-          agent-ops install-hooks --print > /dev/null
+          agent-bay --version
+          agent-bay capacity --no-procs --json > /dev/null || [ $? -eq 1 ]
+          echo '{"session_id":"ci","tool_name":"Agent"}' | agent-bay hook PreToolUse
+          agent-bay install-hooks --print > /dev/null
+          agent-ops --version   # deprecated alias
+          scripts/agent-ops --version
+      - name: Demo sandbox (the scenes the README GIFs record)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          docs/demo/setup.sh
+          . /tmp/agent-bay-demo/.bay/env.sh
+          agent-bay capacity --top 4
+          agent-bay worktrees inventory --table
+          agent-bay worktrees cleanup
+          DEMO_PAUSE=0 agent-session-demo
 
   lint:
     runs-on: ubuntu-latest

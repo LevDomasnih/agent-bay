@@ -1,0 +1,5 @@
+#!/bin/bash
+# Run agent-bay from a checkout under nice, so inventory (git status + du on many worktrees) and base
+# preparation do not fight the agents. Installed with pip, the `agent-bay` entry point does the same work.
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd -P)"
+exec nice -n 10 python3 "$here/agent_bay.py" "$@"
