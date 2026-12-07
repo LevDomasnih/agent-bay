@@ -13,9 +13,9 @@
 [English version](README.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif">
-  <img alt="agent-bay capacity: можно +2 агентов (упор: память), топ процессов и чьи они: worktree и сессии агентов" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/capacity-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/capacity-light.gif">
+  <img alt="agent-bay capacity: можно +2 агентов (упор: память), топ процессов и чьи они: worktree и сессии агентов" src="docs/demo/gifs/capacity-light.gif" width="100%">
 </picture>
 
 ## Зачем
@@ -270,9 +270,9 @@ sequenceDiagram
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif">
-  <img alt="Сценарий сессии агента: запуск трёх сабагентов; hook agent-bay пропускает двух и спрашивает перед третьим, потому что машина заполнена" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/agent-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/agent-light.gif">
+  <img alt="Сценарий сессии агента: запуск трёх сабагентов; hook agent-bay пропускает двух и спрашивает перед третьим, потому что машина заполнена" src="docs/demo/gifs/agent-light.gif" width="100%">
 </picture>
 
 - **PreToolUse** на инструменте сабагентов (`Agent|Task`): если места нет — `ask` (по умолчанию)
@@ -325,9 +325,9 @@ agent-ops), проверяет результат (`jq`, если есть) и �
 ## Worktree
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif">
-  <img alt="agent-bay worktrees inventory: все worktree по классам (можно убрать, грязные, не отправлены, ignored-файлы, без MR) с размерами и датами" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/inventory-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/inventory-light.gif">
+  <img alt="agent-bay worktrees inventory: все worktree по классам (можно убрать, грязные, не отправлены, ignored-файлы, без MR) с размерами и датами" src="docs/demo/gifs/inventory-light.gif" width="100%">
 </picture>
 
 ```mermaid
@@ -350,9 +350,9 @@ stateDiagram-v2
 `worktrees cleanup` — сухой прогон, если не указан `--apply`:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif">
-  <img alt="agent-bay worktrees cleanup, сухой прогон: уйдут два worktree и 1.1 ГБ, остальное — человеку с готовыми командами" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/cleanup-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/cleanup-light.gif">
+  <img alt="agent-bay worktrees cleanup, сухой прогон: уйдут два worktree и 1.1 ГБ, остальное — человеку с готовыми командами" src="docs/demo/gifs/cleanup-light.gif" width="100%">
 </picture>
 
 Решение по каждому worktree, по порядку:
