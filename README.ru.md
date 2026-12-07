@@ -1,8 +1,8 @@
 # agent-bay
 
-[![CI](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml/badge.svg)](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml)
+[![CI](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/agent-bay.svg)](https://pypi.org/project/agent-bay/)
-[![Python versions](https://img.shields.io/pypi/pyversions/agent-bay.svg)](https://pypi.org/project/agent-bay/)
+![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)
 ![Dependencies](https://img.shields.io/badge/core%20dependencies-none-brightgreen.svg)
