@@ -36,6 +36,15 @@ jobs:
           agent-bay install-hooks --print > /dev/null
           agent-ops --version   # deprecated alias
           scripts/agent-ops --version
+      - name: Demo sandbox (the scenes the README GIFs record)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          docs/demo/setup.sh
+          . /tmp/demo/.bay/env.sh
+          agent-bay capacity --top 4
+          agent-bay worktrees inventory --table
+          agent-bay worktrees cleanup
+          DEMO_PAUSE=0 agent-session-demo
 
   lint:
     runs-on: ubuntu-latest

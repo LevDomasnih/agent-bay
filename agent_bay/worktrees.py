@@ -174,6 +174,9 @@ def tracked_mtime(path):
 
 
 def du_kb(path):
+    f = sysinfo.fixture()
+    if f and os.path.basename(str(path)) in (f.get("sizes_kb") or {}):
+        return int(f["sizes_kb"][os.path.basename(str(path))])
     rc, out = sh(["du", "-sk", str(path)], timeout=900)
     try:
         return int(out.split()[0])

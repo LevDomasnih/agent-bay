@@ -1,4 +1,10 @@
-"""Machine metrics per platform: macOS and Linux. Windows is not supported."""
+"""Machine metrics per platform: macOS and Linux. Windows is not supported.
+
+AGENT_BAY_DEMO_FIXTURE=<file.json> replaces every reading with fixed values (load, memory, disk,
+processes, worktree sizes). It exists for the reproducible README recordings in docs/demo, so they do
+not show the machine that renders them; normal use never sets it.
+"""
+import json
 import os
 import re
 import shutil
@@ -9,6 +15,29 @@ from agent_bay.util import sh
 
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
+
+
+_fixture = None
+
+
+def fixture():
+    """The demo fixture dict, or None when AGENT_BAY_DEMO_FIXTURE is not set (or unreadable)."""
+    global _fixture
+    if _fixture is None:
+        from agent_bay import config
+        data, path = {}, config.getenv("AGENT_BAY_DEMO_FIXTURE")
+        if path:
+            try:
+                data = json.loads(Path(path).expanduser().read_text())
+            except (OSError, ValueError):
+                data = {}
+        _fixture = data if isinstance(data, dict) else {}
+    return _fixture or None
+
+
+def reset_fixture():
+    global _fixture
+    _fixture = None
 
 
 def supported():
@@ -24,6 +53,9 @@ def _sysctl(name):
 
 
 def cpu_count():
+    f = fixture()
+    if f and "cpus" in f:
+        return int(f["cpus"])
     n = 0
     if IS_MAC:
         try:
@@ -39,6 +71,9 @@ def parse_loadavg(text):
 
 
 def loadavg():
+    f = fixture()
+    if f and "load" in f:
+        return tuple(float(x) for x in (list(f["load"]) + [0, 0, 0])[:3])
     if IS_LINUX:
         try:
             return parse_loadavg(Path("/proc/loadavg").read_text())
@@ -78,6 +113,10 @@ def parse_psi(text):
 
 def memory():
     """Free memory %, total GB, swap used MB and (Linux) memory pressure."""
+    f = fixture()
+    if f and "memory" in f:
+        return dict({"free_pct": 0, "total_gb": 0, "swap_used_mb": 0, "psi_some_avg10": None,
+                     "psi_full_avg10": None}, **f["memory"])
     if IS_MAC:
         rc, mp = sh(["memory_pressure", "-Q"], timeout=30)
         m = re.search(r"free percentage:\s*(\d+)", mp)
@@ -103,6 +142,9 @@ def memory():
 
 
 def disk_free_gb(path):
+    f = fixture()
+    if f and "disk_free_gb" in f:
+        return float(f["disk_free_gb"])
     try:
         return round(shutil.disk_usage(path).free / 1073741824, 1)
     except OSError:
@@ -111,6 +153,11 @@ def disk_free_gb(path):
 
 def process_table():
     """{pid: {"pid", "ppid", "cpu", "rss_kb", "args"}}."""
+    f = fixture()
+    if f and "processes" in f:
+        return {int(p["pid"]): {"pid": int(p["pid"]), "ppid": int(p.get("ppid", 1)), "cpu": float(p.get("cpu", 0)),
+                                "rss_kb": int(p.get("rss_kb", 0)), "args": p.get("args", "")}
+                for p in f["processes"]}
     cmd = ["ps", "-Axo", "pid=,ppid=,pcpu=,rss=,args="] if IS_MAC else ["ps", "-eo", "pid=,ppid=,pcpu=,rss=,args="]
     rc, out = sh(cmd)
     procs = {}
@@ -130,6 +177,9 @@ def process_table():
 
 def process_cwds():
     """{pid: cwd} for the processes we may inspect."""
+    f = fixture()
+    if f and "processes" in f:
+        return {int(p["pid"]): p["cwd"] for p in f["processes"] if p.get("cwd")}
     cwds = {}
     if IS_LINUX:
         try:
@@ -156,5 +206,8 @@ def process_cwds():
 
 
 def count_named(name):
+    f = fixture()
+    if f and "processes" in f:
+        return sum(1 for p in f["processes"] if os.path.basename((p.get("args") or "?").split()[0]) == name)
     rc, out = sh(["pgrep", "-x", name])
     return len(out.split())

@@ -1,0 +1,32 @@
+name: Demo GIFs
+
+# Re-renders the README GIFs (docs/demo/*.tape, dark and light) and opens a pull request when they
+# changed, so the recordings follow the output. Runs on version tags and by hand.
+# Needs "Allow GitHub Actions to create and approve pull requests" in the repository settings.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: charmbracelet/vhs-action@v2   # installs vhs, ttyd, ffmpeg and JetBrains Mono
+      - name: Render
+        run: make demo
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: docs/demo-gifs
+          commit-message: "docs: re-render demo GIFs"
+          title: "docs: re-render demo GIFs"
+          body: Rendered by the Demo GIFs workflow from `docs/demo/*.tape`.
+          add-paths: docs/demo/gifs/*.gif
