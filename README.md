@@ -1,28 +1,150 @@
-# agent-ops
+# agent-bay
 
-[![CI](https://github.com/LevDomasnih/agent-ops/actions/workflows/ci.yml/badge.svg)](https://github.com/LevDomasnih/agent-ops/actions/workflows/ci.yml)
+[![CI](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml/badge.svg)](https://github.com/LevDomasnih/agent-bay/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/agent-bay.svg)](https://pypi.org/project/agent-bay/)
+[![Python versions](https://img.shields.io/pypi/pyversions/agent-bay.svg)](https://pypi.org/project/agent-bay/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)
 ![Dependencies](https://img.shields.io/badge/core%20dependencies-none-brightgreen.svg)
 
-**Run many coding agents on one machine without melting it or drowning in worktrees.**
+**"Room for +2 agents": know how many more coding agents your machine can take, and clean up the
+worktrees they leave behind without losing work.**
 
 [Русская версия](README.ru.md)
 
-agent-ops tells your agents how many more of them fit on the machine right now, tells them on its own
-when resources free up or run out, and keeps the pile of git worktrees they leave behind under control:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif">
+  <img alt="agent-bay capacity: room for +2 agents (limit: memory), top processes and the worktrees and agent sessions they belong to" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif" width="100%">
+</picture>
 
-- **capacity**: free slots from CPU load, free RAM, swap / memory pressure and disk, plus *who* is
-  using the machine, attributed to repos, worktrees and agent sessions.
-- **worktrees**: an inventory of every worktree under your project roots, a registry of who created
-  which one, and a cleanup that removes only worktrees it can prove are safe to remove.
-- **shared base**: one always-fresh base per repo with a warm package store; a new working copy gets a
-  real `node_modules` from it in seconds, offline (copy-on-write clones / hard links), instead of
-  downloading its own or borrowing a neighbour's. A symlink mode is there for the rest.
+## Why
 
-It works as a CLI, as an **MCP server** (tools for the agent) and as **Claude Code hooks** (signals the
-agent receives without asking). The core is Python 3.9+ standard library only.
+Running several coding agents in parallel (Claude Code, Codex CLI, Cursor, Gemini CLI, ...) usually means
+one git worktree per task. Two things go wrong quickly:
+
+- **The machine melts.** N agents each run test suites, builds and installs. Nobody knows the machine
+  is already swapping until everything crawls, and nobody can tell *which* agent or worktree is eating it.
+- **The disk fills up.** M worktrees pile up, each with its own `node_modules` or `.venv`. Deleting
+  them by hand is scary: which ones are merged, which have uncommitted work, unpushed commits, or an
+  `.env` that `git worktree remove` would silently delete?
+
+agent-bay answers "can I start another agent?" with a number, attributes the load to repos, worktrees
+and agent sessions, and removes only the worktrees it can prove are safe to remove.
+
+## Features
+
+- **Capacity: "room for +N agents"** from CPU load, free RAM, swap / memory pressure and disk, plus
+  *who* is using the machine, grouped by repo, worktree and agent session. Exit code 1 when full, so
+  scripts and agents can gate on it.
+- **Worktree inventory and safe cleanup**: every worktree under your project roots with its class
+  (merged, dirty, unpushed, open MR/PR, ...), size and age; a registry of who created which one and
+  why; a cleanup that is a dry run by default, never uses `--force` and rechecks everything right
+  before removing.
+- **Shared dependency bases**: one always-fresh base per repo with a warm package store; a new
+  worktree gets a real `node_modules` from it in seconds, offline (copy-on-write clones / hard
+  links), instead of downloading its own or borrowing a neighbour's. A symlink mode covers `.venv`
+  and custom setups.
+- **Works with your agent**: a CLI, an **MCP server** for any MCP client (Claude Code, Codex CLI,
+  Cursor, Gemini CLI, ...), a **Claude Code skill** and **Claude Code hooks** that tell the agent on
+  their own when capacity frees up or runs out.
+- **MR/PR aware**: GitLab and GitHub providers (token or the `gh` CLI) to know what is merged.
+- **Small and boring**: the core is Python 3.9+ standard library only; macOS and Linux.
+
+## Quick start
+
+```bash
+uv tool install agent-bay          # or: pipx install agent-bay
+agent-bay capacity                 # how many more agents fit, and who is using the machine
+agent-bay worktrees cleanup        # dry run: what could go, how many GB, what needs a human
+```
+
+Set `worktrees.roots` (where your clones live) in `~/.config/agent-bay/config.toml`; every key is
+documented in [`config.example.toml`](config.example.toml). With the MCP server (Python 3.10+):
+`uv tool install 'agent-bay[mcp]'` or `pipx install 'agent-bay[mcp]'`.
+
+Before the first PyPI release, install from GitHub:
+`uv tool install 'agent-bay[mcp] @ git+https://github.com/LevDomasnih/agent-bay'`.
+
+From a checkout without installing: `git clone https://github.com/LevDomasnih/agent-bay && cd agent-bay`,
+then `scripts/agent-bay ...` (runs under `nice`).
+
+## Use it with your agent
+
+The MCP server is the agent-independent way in: it speaks plain MCP over stdio, so any client that can
+start a local stdio server can use it. Claude Code additionally gets a skill and hooks.
+
+| | CLI | MCP server | Skill | Hooks (automatic signals) |
+| --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | yes | yes |
+| OpenAI Codex CLI | yes | yes | yes (`~/.agents/skills`) | no: AGENTS.md instructions instead |
+| Cursor, Gemini CLI, other MCP clients | yes | yes | - | no |
+
+### Claude Code
+
+```bash
+claude mcp add agent-bay -- agent-bay mcp          # MCP tools: capacity, worktree_*, base_*
+agent-bay install-hooks --apply --scope user       # hooks in ~/.claude/settings.json (backup first)
+./install.sh                                       # from a checkout: skill -> ~/.claude/skills/agent-bay
+```
+
+The skill teaches the agent when to check capacity, how to register worktrees and how to brief
+subagents (`skill/agent-rules.md`). The hooks are described [below](#signals-to-the-agent-claude-code-hooks).
+
+### OpenAI Codex CLI
+
+Add the MCP server, either with the CLI:
+
+```bash
+codex mcp add agent-bay -- agent-bay mcp
+```
+
+or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.agent-bay]
+command = "agent-bay"
+args = ["mcp"]
+tool_timeout_sec = 600     # inventory and base sync can take minutes on many worktrees (default 300)
+```
+
+Codex has no equivalent of the Claude Code hooks, so tell it when to call the tools. Put this into
+`~/.codex/AGENTS.md` (all projects) or a repo's `AGENTS.md`:
+
+```markdown
+## Shared machine: agent-bay
+
+Several coding agents share this machine.
+- Before starting a subagent or a heavy command (full test run, build, dependency install), call the
+  `capacity` tool of the agent-bay MCP server (or run `agent-bay capacity`). If slots is 0 or state is
+  "overloaded", start nothing heavy and tell the user which owners use the most CPU/memory.
+- After creating a git worktree: `worktree_register` with the path, the task and `by = "codex"`.
+- Need node_modules/.venv in a new worktree: `base_link`; never copy them from another worktree.
+- Cleaning up worktrees: `worktree_cleanup` without `apply` (dry run), show the plan, and call it with
+  `apply=true, confirm=true` only after the user says yes.
+```
+
+Codex also loads skills from `~/.agents/skills`; to use the same skill as Claude Code:
+`ln -s "$PWD/skill" ~/.agents/skills/agent-bay` (from a checkout).
+
+### Cursor, Gemini CLI and other MCP clients
+
+Cursor: `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
+
+```json
+{ "mcpServers": { "agent-bay": { "type": "stdio", "command": "agent-bay", "args": ["mcp"] } } }
+```
+
+Gemini CLI: `gemini mcp add --scope user agent-bay agent-bay mcp`, or in `~/.gemini/settings.json`:
+
+```json
+{ "mcpServers": { "agent-bay": { "command": "agent-bay", "args": ["mcp"] } } }
+```
+
+Other clients usually take the same `mcpServers` entry: command `agent-bay`, argument `mcp`, stdio.
+The server ships its own instructions on when to call what; the AGENTS.md text above works as a rule
+file for clients that read one. If the client cannot find `agent-bay` on its PATH, use the absolute
+path from `which agent-bay`.
 
 ## How it fits together
 
@@ -31,12 +153,12 @@ flowchart LR
     subgraph agents["Agents"]
         A1["Claude Code session"]
         A2["subagents"]
-        A3["other MCP clients"]
+        A3["Codex CLI, Cursor, Gemini CLI,<br/>other MCP clients"]
     end
-    subgraph entry["agent-ops entry points"]
-        H["hooks<br/>PreToolUse / UserPromptSubmit / PostToolUse"]
-        M["MCP server<br/>agent-ops mcp"]
-        C["CLI<br/>agent-ops ..."]
+    subgraph entry["agent-bay entry points"]
+        H["hooks (Claude Code)<br/>PreToolUse / UserPromptSubmit / PostToolUse"]
+        M["MCP server<br/>agent-bay mcp"]
+        C["CLI<br/>agent-bay ..."]
     end
     subgraph core["core (stdlib only)"]
         CAP["capacity<br/>load, RAM, swap, PSI, disk,<br/>top consumers"]
@@ -46,7 +168,7 @@ flowchart LR
     end
     A1 -- "hook events" --> H
     A1 & A2 & A3 -- "tool calls" --> M
-    A1 -- "skill / shell" --> C
+    A1 & A3 -- "skill / shell" --> C
     H --> CAP
     H --> BASE
     M --> CAP & WT & BASE
@@ -54,21 +176,9 @@ flowchart LR
     WT --> PRV
 ```
 
-## Quickstart
+## Examples
 
-```bash
-pipx install "git+https://github.com/LevDomasnih/agent-ops.git"   # or: uv tool install ...
-agent-ops capacity                       # how many more agents fit, and who is using the machine
-agent-ops install-hooks --print          # the hooks block for ~/.claude/settings.json
-```
-
-Then set `worktrees.roots` in `~/.config/agent-ops/config.toml` (see
-[`config.example.toml`](config.example.toml)) and try `agent-ops worktrees cleanup` (a dry run).
-
-Without installing: `git clone` the repo and run `scripts/agent-ops ...`; `./install.sh` also links the
-Claude Code skill into `~/.claude/skills/agent-ops`.
-
-### Example: `agent-ops capacity`
+### `agent-bay capacity`
 
 ```text
 room for +2 agents (limit: memory)
@@ -88,7 +198,7 @@ who is using it (totals per owner, top 3 by CPU, then by memory):
 
 Exit code 0 when at least one slot is free, 1 otherwise; `--json` gives the same as structured data.
 
-### Example: `agent-ops worktrees inventory --table`
+### `agent-bay worktrees inventory --table`
 
 ```text
 worktrees (linked): 9, 6.3 GB | *-wt-* dirs: 9 | main clones: 3 (4.8 GB) | not git/broken: 0
@@ -105,6 +215,11 @@ open_mr     0.9G  2026-05-06 18:40 clean MR:opened   feature/ABC-120            
 removable   0.8G  2026-05-01 09:02 clean MR:merged   feature/ABC-77                           web-wt-ABC-77
 ...
 ```
+
+Try it on a throwaway sandbox: `docs/demo/setup.sh` builds two repos with worktrees in different states
+under `/tmp/demo`; `source /tmp/demo/.bay/env.sh` points `agent-bay` at them. The GIFs in this README
+are recorded from that sandbox with [VHS](https://github.com/charmbracelet/vhs): `make demo` re-renders
+them (dark and light), and the "Demo GIFs" workflow does the same on every release.
 
 ## Capacity
 
@@ -132,12 +247,13 @@ Windows is not supported (the CLI says so and exits 2; hooks stay silent).
 ## Signals to the agent: Claude Code hooks
 
 Hooks are Claude Code's own mechanism for feeding context to the agent, so nothing has to poll.
+Other agents get the same information by calling the MCP `capacity` tool.
 
 ```mermaid
 sequenceDiagram
     participant Agent as Claude Code agent
     participant CC as Claude Code
-    participant AO as agent-ops hook PreToolUse
+    participant AO as agent-bay hook PreToolUse
     participant Cap as capacity
     Agent->>CC: start a subagent (Agent / Task tool)
     CC->>AO: hook JSON on stdin (tool_name, session_id)
@@ -153,6 +269,12 @@ sequenceDiagram
     end
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif">
+  <img alt="A scripted agent session starts three subagents; the agent-bay hook lets two through and asks before the third because the machine is full" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif" width="100%">
+</picture>
+
 - **PreToolUse** on the subagent tool (`Agent|Task`): when no slot is free it answers `ask` (default)
   or `deny` with the reason and the biggest consumers; otherwise it only adds "after this launch
   about N more fit". Each allowed launch reserves a slot for `launch_grace_minutes`, so a burst of
@@ -166,46 +288,42 @@ sequenceDiagram
 Install:
 
 ```bash
-agent-ops install-hooks --print                    # print the block, merge it yourself
-agent-ops install-hooks --apply --scope user       # merge into ~/.claude/settings.json (backup first)
-agent-ops install-hooks --apply --scope project    # .claude/settings.json of the current repo
-agent-ops install-hooks --remove --scope user      # take them out again
+agent-bay install-hooks --print                    # print the block, merge it yourself
+agent-bay install-hooks --apply --scope user       # merge into ~/.claude/settings.json (backup first)
+agent-bay install-hooks --apply --scope project    # .claude/settings.json of the current repo
+agent-bay install-hooks --remove --scope user      # take them out again
 ```
 
-`--apply` keeps every other setting and hook, replaces only earlier agent-ops entries, validates the
-result (`jq` when available) and writes `settings.json.bak-<time>` first. The printed block:
+`--apply` keeps every other setting and hook, replaces only earlier agent-bay (or agent-ops) entries,
+validates the result (`jq` when available) and writes `settings.json.bak-<time>` first. The printed block:
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
       { "matcher": "Agent|Task",
-        "hooks": [{ "type": "command", "command": "agent-ops hook PreToolUse", "timeout": 20 }] }
+        "hooks": [{ "type": "command", "command": "agent-bay hook PreToolUse", "timeout": 20 }] }
     ],
     "PostToolUse": [
       { "matcher": "Bash|Agent|Task",
-        "hooks": [{ "type": "command", "command": "agent-ops hook PostToolUse", "timeout": 10 }] }
+        "hooks": [{ "type": "command", "command": "agent-bay hook PostToolUse", "timeout": 10 }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "agent-ops hook UserPromptSubmit", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "agent-bay hook UserPromptSubmit", "timeout": 10 }] }
     ]
   }
 }
 ```
 
-(`install-hooks` writes the absolute path of the `agent-ops` it finds.)
+(`install-hooks` writes the absolute path of the `agent-bay` it finds.)
 
 ## MCP server
 
-```bash
-pipx install "agent-ops[mcp] @ git+https://github.com/LevDomasnih/agent-ops.git"   # Python 3.10+
-claude mcp add agent-ops -- agent-ops mcp                                         # Claude Code
-```
-
-Or in `.mcp.json` / any MCP client config:
+`agent-bay mcp` runs the server on stdio (install the `mcp` extra, Python 3.10+); how to register it with
+each agent is in [Use it with your agent](#use-it-with-your-agent). In a project `.mcp.json`:
 
 ```json
-{ "mcpServers": { "agent-ops": { "command": "agent-ops", "args": ["mcp"] } } }
+{ "mcpServers": { "agent-bay": { "command": "agent-bay", "args": ["mcp"] } } }
 ```
 
 | Tool | What it does |
@@ -218,11 +336,17 @@ Or in `.mcp.json` / any MCP client config:
 | `base_sync` | refresh a base; prepare only when hash files changed |
 | `base_link` / `base_unlink` | give a working copy the base's dependencies (offline install or symlinks) / remove the symlinks |
 
-Resource `agent-ops://capacity` (JSON) and prompts `before_launching_agents` and
+Resource `agent-bay://capacity` (JSON) and prompts `before_launching_agents` and
 `clean_up_worktrees`. The server's instructions tell the agent when to call what. The optional
 dependency is the official [`mcp`](https://pypi.org/project/mcp/) SDK (1.x and 2.x both work).
 
 ## Worktrees
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif">
+  <img alt="agent-bay worktrees inventory: every worktree classified as safe to remove, dirty, unpushed, ignored files or no MR, with sizes and dates" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif" width="100%">
+</picture>
 
 ```mermaid
 stateDiagram-v2
@@ -240,6 +364,14 @@ stateDiagram-v2
     merged --> decide: symlink donor, ignored files (.env), protected
     decide --> [*]: a human runs the printed command
 ```
+
+`worktrees cleanup` is a dry run unless `--apply` is given:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif">
+  <img alt="agent-bay worktrees cleanup dry run: two worktrees and 1.1 GB would go; the rest is listed for a human with ready commands" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif" width="100%">
+</picture>
 
 The cleanup decision for each worktree, in order:
 
@@ -285,11 +417,11 @@ printed or written.
 ## Shared base
 
 One detached worktree per repo, kept at `ref` (default `origin/main`) and prepared once. Working copies
-get their dependencies from it with `agent-ops base link <worktree>`, in one of two modes.
+get their dependencies from it with `agent-bay base link <worktree>`, in one of two modes.
 
 ### Install mode (default for pnpm)
 
-The base keeps a warm package store (`store_dir`, default `~/.cache/agent-ops/stores/<name>`); `base
+The base keeps a warm package store (`store_dir`, default `~/.cache/agent-bay/stores/<name>`); `base
 link` runs an offline install from that store **inside the working copy** and then `link_prepare` there
 (for Nuxt: `nuxi prepare`). `node_modules` and `.nuxt` are real directories in the project, so Vite's
 `server.fs.allow`, vitest, eslint and lint-staged resolve paths as usual, and nothing in the working copy
@@ -299,7 +431,7 @@ can write into the base.
 flowchart LR
     subgraph sync["base sync (quiet moment, under nice)"]
         R["origin/main"] --> B["base worktree"]
-        B -- "prepare: pnpm install<br/>store-dir = base store" --> S[("base store<br/>~/.cache/agent-ops/stores/name")]
+        B -- "prepare: pnpm install<br/>store-dir = base store" --> S[("base store<br/>~/.cache/agent-bay/stores/name")]
     end
     subgraph link["base link worktree"]
         W["worktree"] -- "git submodule update --init<br/>(only if not initialised)" --> W
@@ -370,7 +502,7 @@ hash_files = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", ".npmrc",
 prepare = ["corepack pnpm install --frozen-lockfile", "corepack pnpm exec nuxi prepare"]
 link_prepare = ["corepack pnpm exec nuxi prepare"]   # the default: prepare without the install
 env = ["CI=1", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "NODE_AUTH_TOKEN=${MY_REGISTRY_TOKEN}"]
-# mode = "install"; store_dir = "~/.cache/agent-ops/stores/web"; allow_online = false   (defaults)
+# mode = "install"; store_dir = "~/.cache/agent-bay/stores/web"; allow_online = false   (defaults)
 ```
 
 Secrets stay out of the config: `${VAR}` in `env` is expanded at run time.
@@ -395,31 +527,80 @@ Secrets stay out of the config: `${VAR}` in `env` is expanded at run time.
 
 | Command | |
 | --- | --- |
-| `agent-ops capacity [--json] [--top N] [--no-procs]` | free slots and consumers; exit 1 when 0 |
-| `agent-ops worktrees inventory [--table] [--json] [--no-cache]` | all worktrees, classes, sizes |
-| `agent-ops worktrees register <path> --task T --by WHO` | registry entry |
-| `agent-ops worktrees cleanup [--apply]` | dry run / remove the safe ones |
-| `agent-ops base status [--json]` / `sync <name> [--force]` / `link <wt> [--allow-online]` / `unlink <wt>` | shared bases |
-| `agent-ops hook <Event>` | Claude Code hook handler (stdin JSON) |
-| `agent-ops install-hooks --print \| --apply \| --remove [--scope user\|project\|local]` | settings.json |
-| `agent-ops mcp` | MCP server on stdio |
-| `agent-ops config show` / `config migrate [--apply]` | effective settings / upgrade an old config |
+| `agent-bay capacity [--json] [--top N] [--no-procs]` | free slots and consumers; exit 1 when 0 |
+| `agent-bay worktrees inventory [--table] [--json] [--no-cache]` | all worktrees, classes, sizes |
+| `agent-bay worktrees register <path> --task T --by WHO` | registry entry |
+| `agent-bay worktrees cleanup [--apply]` | dry run / remove the safe ones |
+| `agent-bay base status [--json]` / `sync <name> [--force]` / `link <wt> [--allow-online]` / `unlink <wt>` | shared bases |
+| `agent-bay hook <Event>` | Claude Code hook handler (stdin JSON) |
+| `agent-bay install-hooks --print \| --apply \| --remove [--scope user\|project\|local]` | settings.json |
+| `agent-bay mcp` | MCP server on stdio |
+| `agent-bay config show` / `config migrate [--apply]` | effective settings / upgrade an old config |
 
 ## Configuration
 
-Precedence: defaults < `~/.config/agent-ops/config.toml` (or `$AGENT_OPS_CONFIG`) < environment
-variables `AGENT_OPS_<SECTION>_<KEY>` (lists split on `:` or `,`), plus `AGENT_OPS_LANG`. Every key is
-documented in [`config.example.toml`](config.example.toml). Output is English by default;
-`[general] lang = "ru"` switches to Russian.
+Precedence: built-in defaults < `~/.config/agent-bay/config.toml` (or the file in `$AGENT_BAY_CONFIG`) <
+environment variables `AGENT_BAY_<SECTION>_<KEY>` (lists split on `:` or `,`), plus `AGENT_BAY_LANG`.
+`agent-bay config show` prints the effective settings. Every key with its default is in
+[`config.example.toml`](config.example.toml); the ones you are most likely to touch:
 
-A config from agent-ops 0.1 keeps working unchanged. `agent-ops config migrate` shows the rewrite to the
+| Key | Default | |
+| --- | --- | --- |
+| `general.lang` | `"en"` | output language, `"en"` or `"ru"` |
+| `general.state_dir` | `~/.local/state/agent-bay` | registry, inventory, caches, hook state (`$XDG_STATE_HOME` respected) |
+| `general.decider` | `""` | who decides on worktrees that are not safe to remove (shown in the plan) |
+| `worktrees.roots` | `["~/projects"]` | where your clones live (scanned 4 levels deep) |
+| `worktrees.marker` | `"-wt-"` | worktree dirs are named `<repo>-wt-<task>` |
+| `worktrees.stale_hours` | `24` | a worktree touched more recently waits |
+| `worktrees.safe_ignored` | `node_modules`, `.nuxt`, `.venv`, ... | ignored files that do not block removal |
+| `worktrees.protect` | `[]` | paths/globs never removed |
+| `worktrees.task_pattern` | `""` | regex; `register --task` warns when it does not match |
+| `capacity.cpu_per_agent` | `1.5` | cores one agent needs |
+| `capacity.mem_pct_per_agent` | `8` | % of RAM one agent needs |
+| `capacity.disk_gb_per_agent` / `disk_reserve_gb` | `2` / `25` | disk per agent / never go below |
+| `capacity.swap_limit_mb` | `6144` | with low free RAM above this = overloaded |
+| `capacity.max_agents` | `10` | hard ceiling |
+| `hooks.on_full` / `on_overload` | `"ask"` | PreToolUse answer when full / overloaded: `ask`, `deny`, `allow` |
+| `hooks.agent_tools` | `["Agent", "Task"]` | tool names that start subagents |
+| `providers.gitlab.host` / `providers.github.host` | off / `github.com` | MR/PR state for cleanup |
+| `bases.<name>.*` | - | shared bases, see [Shared base](#shared-base) |
+
+A config from agent-ops 0.1 keeps working unchanged. `agent-bay config migrate` shows the rewrite to the
 current format (`[gitlab]` -> `[providers.gitlab]`, `commands` -> `prepare`), and `--apply` writes it after
 checking that the effective settings are identical, keeping `config.toml.bak-<time>`.
+
+## Renamed from agent-ops
+
+agent-bay was called **agent-ops** up to 0.2 (the new name avoids a clash with an unrelated PyPI
+package). Upgrading changes nothing for an existing setup:
+
+- `agent-ops` stays as a deprecated alias command (and `scripts/agent-ops` in a checkout, so paths
+  like `~/.claude/skills/agent-ops/scripts/agent-ops` keep working). In a terminal it prints a one-line
+  reminder on stderr; hook, MCP and scripted calls see no difference.
+- `~/.config/agent-ops/config.toml` is read while `~/.config/agent-bay/config.toml` does not exist; a
+  one-time notice says how to move it.
+- `AGENT_OPS_*` environment variables are read when the `AGENT_BAY_*` one is not set.
+- Existing `~/.local/state/agent-ops` and `~/.cache/agent-ops` (registry, caches, bases, stores) stay
+  in use until an `agent-bay` directory exists next to them.
+- `install-hooks --apply` replaces hooks written by agent-ops instead of adding a second set.
+- The Python import name changed from `agent_ops` to `agent_bay`.
+
+## How it compares
+
+| Task | By hand | agent-bay |
+| --- | --- | --- |
+| "Can I start another agent?" | eyeball Activity Monitor / `htop`, guess | a number with the limiting resource; exit code for scripts; the agent asks itself (MCP, hooks) |
+| "Who is slowing the machine down?" | a list of `node` and `python` processes | load summed per repo, worktree and agent session |
+| Remove old worktrees | `git worktree list`, check each one; `git worktree prune` only drops entries whose dir is already gone | classified by merged / dirty / unpushed / open MR / ignored files / symlink donor; removes only provably safe ones, never `--force` |
+| Dependencies for a new worktree | a fresh `pnpm install` per worktree, or a risky symlink to a neighbour | offline install from one warm store per repo, or read-only links |
+
+agent-bay does not create worktrees or start agents; it sits next to whatever does (your agent, a
+worktree manager, scripts) and answers "is there room" and "is it safe to delete".
 
 ## FAQ
 
 **Does it work without Claude Code?** Yes. The CLI and the MCP server work with any agent or by hand;
-only the hooks are Claude Code specific.
+only the hooks are Claude Code specific. See [Use it with your agent](#use-it-with-your-agent).
 
 **Will it ever delete my work?** It removes only worktrees that are clean, pushed, merged (or in the
 default branch), untouched for 24 h and not referenced by symlinks, and it checks all of that again
@@ -429,8 +610,12 @@ right before removing, without `--force`. Everything else gets a printed command
 better. Set `[hooks] on_full = "deny"` (and/or `on_overload`) to make it strict.
 
 **The hook says 0 slots but the machine looks idle.** Agents started in the last
-`launch_grace_minutes` still count, because their load is not visible yet. `agent-ops capacity`
+`launch_grace_minutes` still count, because their load is not visible yet. `agent-bay capacity`
 shows the raw numbers.
+
+**How are the per-agent numbers chosen?** They are defaults for a typical agent running tests and
+builds (1.5 cores, 8 % RAM, 2 GB disk). Tune `[capacity]` to your workload; `capacity --json` shows
+each resource's own slot count.
 
 **A tool needs to write into `node_modules`.** In install mode it is the working copy's own directory.
 In link mode add its cache path to `writable` in the base, point it elsewhere with its `*_CACHE_DIR`
@@ -442,8 +627,12 @@ reuses a scan younger than 15 minutes unless asked for a fresh one.
 **Does it run `git fetch`?** Not during inventory. A stale `origin/<default>` only makes the verdict
 stricter. `base sync` fetches its own ref.
 
+**Does it send anything anywhere?** No telemetry. Network calls are the MR/PR provider API (only when
+configured) and `git fetch` / package installs during `base sync`.
+
 **Windows?** Not supported. WSL counts as Linux.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (ground rules, running the
+tests, conventions) and [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
