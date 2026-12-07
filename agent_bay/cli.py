@@ -6,7 +6,7 @@ import sys
 
 from agent_bay import __version__, config, sysinfo
 from agent_bay.i18n import t
-from agent_bay.util import gb, rel
+from agent_bay.util import gb, rel, shown
 
 
 def _limiter(lim):
@@ -65,7 +65,7 @@ def print_summary(data, top=10):
               f"[{r.get('branch') or ('detached' if r.get('detached') else '-')}, MR {r['mr'].get('state')}]")
     if not data.get("mr_checks"):
         print("\n" + t("inv.no_provider"))
-    print("\n" + t("inv.json", path=S.inventory_json, s=data["elapsed_s"]))
+    print("\n" + t("inv.json", path=shown(S.inventory_json), s=data["elapsed_s"]))
 
 
 def cmd_inventory(a):
@@ -127,7 +127,7 @@ def cmd_cleanup(a):
             print(f"  {rel(r['path'])}  ({gb(r.get('size_kb'))} {GB}, {r.get('mtime_iso') or '-'})")
             print(f"    {r['command']}")
         if len(grp) > a.limit:
-            print("  " + t("clean.more", n=len(grp) - a.limit, path=S.inventory_json))
+            print("  " + t("clean.more", n=len(grp) - a.limit, path=shown(S.inventory_json)))
     if not a.apply:
         print("\n" + t("clean.dry_tail"))
         return 0

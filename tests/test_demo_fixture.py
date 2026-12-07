@@ -5,10 +5,11 @@ Run: python3 -m unittest discover -s tests
 import json
 import os
 import unittest
+from unittest import mock
 
 from helpers import IsolatedConfig
 
-from agent_bay import capacity, config, sysinfo, worktrees
+from agent_bay import capacity, config, sysinfo, util, worktrees
 
 
 class DemoFixture(unittest.TestCase):
@@ -38,6 +39,11 @@ class DemoFixture(unittest.TestCase):
             self.assertEqual(res["owners"][0], {"owner": "web-wt-ABC-1", "cpu_pct": 100.0, "rss_gb": 2.0,
                                                 "processes": 2})
             self.assertEqual(worktrees.du_kb(wt), 851968)
+            with mock.patch.object(util, "HOME", c.tmp):
+                self.assertEqual(util.q(wt), "~/projects/web-wt-ABC-1")
+                sysinfo.reset_fixture()
+                os.environ.pop("AGENT_BAY_DEMO_FIXTURE")
+                self.assertEqual(util.q(wt), str(wt))        # normal output keeps absolute paths
 
     def test_without_fixture_nothing_changes(self):
         with IsolatedConfig(""):

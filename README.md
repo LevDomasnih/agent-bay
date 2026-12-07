@@ -217,9 +217,10 @@ removable   0.8G  2026-05-01 09:02 clean MR:merged   feature/ABC-77             
 ```
 
 Try it on a throwaway sandbox: `docs/demo/setup.sh` builds two repos with worktrees in different states
-under `/tmp/demo`; `source /tmp/demo/.bay/env.sh` points `agent-bay` at them. The GIFs in this README
-are recorded from that sandbox with [VHS](https://github.com/charmbracelet/vhs): `make demo` re-renders
-them (dark and light), and the "Demo GIFs" workflow does the same on every release.
+in a fake home under `/tmp/agent-bay-demo`; `source /tmp/agent-bay-demo/.bay/env.sh` points `agent-bay`
+at them. The GIFs in this README are recorded from that sandbox with
+[VHS](https://github.com/charmbracelet/vhs): `make demo` re-renders them (dark and light), and the
+"Demo GIFs" workflow does the same on every release.
 
 ## Capacity
 

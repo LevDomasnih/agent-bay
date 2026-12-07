@@ -215,10 +215,11 @@ removable   0.8G  2026-05-01 09:02 clean MR:merged   feature/ABC-77             
 ...
 ```
 
-Попробовать на одноразовой песочнице: `docs/demo/setup.sh` собирает в `/tmp/demo` два репо с worktree
-в разных состояниях; `source /tmp/demo/.bay/env.sh` направляет на них `agent-bay`. GIF в этом README
-записаны с этой песочницы через [VHS](https://github.com/charmbracelet/vhs): `make demo` перерисовывает
-их (тёмная и светлая тема), а workflow «Demo GIFs» делает то же на каждом релизе.
+Попробовать на одноразовой песочнице: `docs/demo/setup.sh` собирает в фейковом домашнем каталоге
+`/tmp/agent-bay-demo` два репо с worktree в разных состояниях; `source /tmp/agent-bay-demo/.bay/env.sh`
+направляет на них `agent-bay`. GIF в этом README записаны с этой песочницы через
+[VHS](https://github.com/charmbracelet/vhs): `make demo` перерисовывает их (тёмная и светлая тема), а
+workflow «Demo GIFs» делает то же на каждом релизе.
 
 ## Ёмкость
 

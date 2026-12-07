@@ -31,11 +31,12 @@ scripts/agent-bay capacity                     # run from the checkout
 ### README GIFs
 
 The GIFs are recorded with [VHS](https://github.com/charmbracelet/vhs) from scripts, not by hand:
-`docs/demo/setup.sh` builds a sandbox (fake repos and worktrees in `/tmp/demo`, fixed machine readings
-through `AGENT_BAY_DEMO_FIXTURE`), and each `docs/demo/<scene>.tape` records one scene. `brew install vhs
-&& make demo` renders all of them in a dark and a light variant into `docs/demo/gifs/`; the "Demo GIFs"
-workflow does the same on release tags and opens a pull request. When output changes, re-render
-instead of editing GIFs. VHS is a docs-only tool, never a runtime dependency.
+`docs/demo/setup.sh` builds a sandbox (a fake home in `/tmp/agent-bay-demo` with repos and worktrees,
+fixed machine readings through `AGENT_BAY_DEMO_FIXTURE`), and each `docs/demo/<scene>.tape` records one
+scene with a height that fits its output. `brew install vhs && make demo` renders all of them in a dark
+and a light variant into `docs/demo/gifs/`; the "Demo GIFs" workflow does the same on release tags and
+opens a pull request. When output changes, re-render instead of editing GIFs. VHS is a docs-only tool,
+never a runtime dependency.
 
 Tests build throwaway git repos in a temp dir and point agent-bay at them through `AGENT_BAY_*`
 environment variables; they never read your real config or state.

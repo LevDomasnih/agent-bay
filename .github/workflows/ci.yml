@@ -40,7 +40,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: |
           docs/demo/setup.sh
-          . /tmp/demo/.bay/env.sh
+          . /tmp/agent-bay-demo/.bay/env.sh
           agent-bay capacity --top 4
           agent-bay worktrees inventory --table
           agent-bay worktrees cleanup

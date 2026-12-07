@@ -8,14 +8,14 @@ Set Shell bash
 Set FontFamily "JetBrains Mono"
 Set FontSize 13
 Set Width 1200
-Set Height 640
+Set Height 270
 Set Padding 24
 Set Framerate 24
 Set TypingSpeed 45ms
 Set Theme "Catppuccin Mocha"
 
 Hide
-Type "source /tmp/demo/.bay/env.sh && clear"
+Type "source /tmp/agent-bay-demo/.bay/env.sh && clear"
 Enter
 Sleep 500ms
 Show

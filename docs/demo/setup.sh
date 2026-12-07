@@ -1,21 +1,22 @@
 #!/bin/bash
-# Deterministic sandbox for the README recordings (docs/demo/*.tape): two fake repos with worktrees in
-# every interesting state, a config pointing agent-bay at them, and a fixture with fixed machine readings
-# and processes (AGENT_BAY_DEMO_FIXTURE), so the GIFs never show the machine that renders them.
+# Deterministic sandbox for the README recordings (docs/demo/*.tape): a throwaway home with two fake repos
+# (~/web, ~/api) and worktrees in every interesting state, a config pointing agent-bay at them, and a fixture
+# with fixed machine readings and processes (AGENT_BAY_DEMO_FIXTURE), so the GIFs never show the machine
+# that renders them. env.sh sets HOME to the sandbox, so paths read ~/... on any machine.
 #
-#   docs/demo/setup.sh            # (re)creates $AGENT_BAY_DEMO_DIR, default /tmp/demo
-#   source /tmp/demo/.bay/env.sh  # then agent-bay ... works against the sandbox
+#   docs/demo/setup.sh                      # (re)creates $AGENT_BAY_DEMO_DIR, default /tmp/agent-bay-demo
+#   source /tmp/agent-bay-demo/.bay/env.sh  # then agent-bay ... works against the sandbox
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 scripts="$(cd "$here/../../scripts" && pwd -P)"
-demo="${AGENT_BAY_DEMO_DIR:-/tmp/demo}"
-bay="$demo/.bay"
-case "$demo" in /tmp/*|/private/tmp/*|"${TMPDIR:-/nonexistent}"*) ;; *) echo "refusing to recreate $demo (not under /tmp)" >&2; exit 1 ;; esac
-rm -rf "$demo"
-mkdir -p "$demo"
-demo="$(cd "$demo" && pwd -P)"          # git records real paths (/tmp is /private/tmp on macOS)
-bay="$demo/.bay"
+home="${AGENT_BAY_DEMO_DIR:-/tmp/agent-bay-demo}"
+case "$home" in /tmp/*|/private/tmp/*|"${TMPDIR:-/nonexistent}"*) ;; *) echo "refusing to recreate $home (not under /tmp)" >&2; exit 1 ;; esac
+rm -rf "$home"
+mkdir -p "$home"
+home="$(cd "$home" && pwd -P)"          # git records real paths (/tmp is /private/tmp on macOS)
+demo="$home"                            # the clones live right in the sandbox home: short ~/... paths
+bay="$home/.bay"
 mkdir -p "$bay/origin" "$bay/state"
 export GIT_AUTHOR_NAME=demo GIT_AUTHOR_EMAIL=demo@example.com GIT_COMMITTER_NAME=demo GIT_COMMITTER_EMAIL=demo@example.com
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -114,7 +115,8 @@ export AGENT_BAY_CONFIG="$bay/config.toml"
 export AGENT_BAY_DEMO_FIXTURE="$bay/fixture.json"
 export PATH="$scripts:$here:\$PATH"
 export PS1='\$ '
-cd "$demo"
+export HOME="$home"
+cd ~
 ENV
 
 # Who created which worktree (two are left unregistered on purpose).

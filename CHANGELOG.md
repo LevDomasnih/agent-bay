@@ -34,7 +34,8 @@ unrelated project).
   `docs/demo/*.tape` (VHS scenes, dark and light), `make demo`, and a "Demo GIFs" workflow that
   re-renders them on release tags and opens a pull request.
 - `AGENT_BAY_DEMO_FIXTURE`: fixed machine readings (load, memory, disk, processes, worktree sizes) from
-  a JSON file, so the recordings never show the machine that renders them.
+  a JSON file, so the recordings never show the machine that renders them; in that mode printed paths
+  under `$HOME` are shortened to `~/...` (normal output is unchanged).
 - README: why, features, quick start with `uv tool install` / `pipx install`, configuration reference,
   comparison, rename notes; `README.ru.md` in sync.
 
