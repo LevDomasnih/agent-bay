@@ -18,10 +18,10 @@ import time
 from collections import deque
 from pathlib import Path
 
-from agent_ops import config
-from agent_ops.i18n import t
-from agent_ops.util import base_of_path, git, probe_ok, q, sh, tilde
-from agent_ops.worktrees import link_target, main_of_gitdir, read_gitfile, scan_links
+from agent_bay import config
+from agent_bay.i18n import t
+from agent_bay.util import base_of_path, git, probe_ok, q, sh, tilde
+from agent_bay.worktrees import link_target, main_of_gitdir, read_gitfile, scan_links
 
 
 def _err(msg):

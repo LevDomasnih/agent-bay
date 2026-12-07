@@ -1,6 +1,6 @@
 """Claude Code hooks: capacity signals delivered to the agent without it asking.
 
-`agent-ops hook <Event>` reads the hook JSON from stdin and prints the hook JSON answer (or nothing).
+`agent-bay hook <Event>` reads the hook JSON from stdin and prints the hook JSON answer (or nothing).
 
 - PreToolUse on the subagent tool (Agent/Task): when no slot is free, answers ask/deny with the
   reason and who loads the machine; otherwise adds "after this launch about N more fit".
@@ -19,8 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-from agent_ops import capacity, config, sysinfo
-from agent_ops.i18n import t
+from agent_bay import capacity, config, sysinfo
+from agent_bay.i18n import t
 
 EVENTS = {"pretooluse": "PreToolUse", "posttooluse": "PostToolUse", "posttoolbatch": "PostToolBatch",
           "userpromptsubmit": "UserPromptSubmit", "sessionstart": "SessionStart"}
@@ -175,7 +175,7 @@ def signal(event, inp, now):
 
 def base_note(session, now):
     """Warn once per change when a shared base was modified after its sync."""
-    from agent_ops import bases
+    from agent_bay import bases
     try:
         bad = bases.tampered(ttl=float(config.get().h["measure_ttl_seconds"]))
     except Exception:  # noqa: BLE001 - optional
@@ -241,8 +241,8 @@ def main(event):
         inp = json.loads(raw) if raw.strip() else {}
         out = handle(event, inp)
     except Exception as e:  # noqa: BLE001 - fail open
-        if os.environ.get("AGENT_OPS_DEBUG"):
-            print(f"agent-ops hook: {type(e).__name__}: {e}", file=sys.stderr)
+        if config.getenv("AGENT_BAY_DEBUG"):
+            print(f"agent-bay hook: {type(e).__name__}: {e}", file=sys.stderr)
         return 0
     if out:
         sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
@@ -252,18 +252,18 @@ def main(event):
 # --------------------------------------------------------------------------------------------
 # install-hooks
 # --------------------------------------------------------------------------------------------
-OURS = re.compile(r"agent[-_]ops\S*\s+hook\s")
+OURS = re.compile(r"agent[-_](?:bay|ops)\S*\s+hook\s")   # agent-ops: the name before 0.3
 
 
 def command_prefix():
     """How settings.json should call us: the installed entry point, else the repo wrapper."""
-    exe = shutil.which("agent-ops")
+    exe = shutil.which("agent-bay")
     if exe:
         return shlex.quote(exe)
-    wrapper = Path(__file__).resolve().parent.parent / "scripts" / "agent-ops"
+    wrapper = Path(__file__).resolve().parent.parent / "scripts" / "agent-bay"
     if wrapper.exists():
         return shlex.quote(str(wrapper))
-    return f"{shlex.quote(sys.executable)} -m agent_ops"
+    return f"{shlex.quote(sys.executable)} -m agent_bay"
 
 
 def fragment(prefix=None):
@@ -327,10 +327,10 @@ def apply_settings(path, remove=False, prefix=None):
     new_text = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
     json.loads(new_text)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".agent-ops.tmp")
+    tmp = path.with_name(path.name + ".agent-bay.tmp")
     tmp.write_text(new_text)
     if shutil.which("jq"):
-        from agent_ops.util import sh
+        from agent_bay.util import sh
         rc, _ = sh(["jq", "empty", str(tmp)])
         if rc != 0:
             tmp.unlink()

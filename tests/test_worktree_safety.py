@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "agent_ops.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "agent_bay.py"
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -27,7 +27,7 @@ def run(*cmd, cwd=None, env=None):
 
 class WorktreeSafety(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-ops-test-")))
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-bay-test-")))
         self.root = self.tmp / "root"
         self.root.mkdir()
         self.state = self.tmp / "state"
@@ -55,18 +55,18 @@ class WorktreeSafety(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", str(self.tmp)])
 
-    def agent_ops(self, *args, protect="", stale_hours="0"):
+    def agent_bay(self, *args, protect="", stale_hours="0"):
         env = dict(self.genv,
-                   AGENT_OPS_CONFIG=str(self.tmp / "no-config.toml"),
-                   AGENT_OPS_WORKTREES_ROOTS=str(self.root),
-                   AGENT_OPS_WORKTREES_STALE_HOURS=stale_hours,
-                   AGENT_OPS_WORKTREES_PROTECT=protect,
-                   AGENT_OPS_GITLAB_HOST="", AGENT_OPS_GITLAB_API_URL="",
-                   AGENT_OPS_GENERAL_STATE_DIR=str(self.state))
+                   AGENT_BAY_CONFIG=str(self.tmp / "no-config.toml"),
+                   AGENT_BAY_WORKTREES_ROOTS=str(self.root),
+                   AGENT_BAY_WORKTREES_STALE_HOURS=stale_hours,
+                   AGENT_BAY_WORKTREES_PROTECT=protect,
+                   AGENT_BAY_GITLAB_HOST="", AGENT_BAY_GITLAB_API_URL="",
+                   AGENT_BAY_GENERAL_STATE_DIR=str(self.state))
         return run(sys.executable, str(SCRIPT), *args, cwd=self.tmp, env=env)
 
     def classes(self, protect="", stale_hours="0"):
-        data = json.loads(self.agent_ops("worktrees", "inventory", "--json", protect=protect,
+        data = json.loads(self.agent_bay("worktrees", "inventory", "--json", protect=protect,
                                          stale_hours=stale_hours))
         return {Path(r["path"]).name: r for r in data["rows"]}
 
@@ -88,7 +88,7 @@ class WorktreeSafety(unittest.TestCase):
         self.assertEqual(rows["app-wt-plain"]["class"], "protected")
 
     def test_apply_keeps_donor_and_protected(self):
-        out = self.agent_ops("worktrees", "cleanup", "--apply", protect=str(self.wt["kept"]))
+        out = self.agent_bay("worktrees", "cleanup", "--apply", protect=str(self.wt["kept"]))
         self.assertTrue(self.wt["donor"].exists(), out)
         self.assertTrue(self.wt["kept"].exists(), out)
         self.assertFalse(self.wt["plain"].exists(), out)
@@ -108,14 +108,14 @@ class WorktreeSafety(unittest.TestCase):
         (self.wt["plain"] / "inventories").mkdir()
         (self.wt["plain"] / "inventories" / "local").write_text("x\n")
         (self.wt["kept"] / "node_modules").mkdir()          # safe ignored names do not block
-        out = self.agent_ops("worktrees", "inventory", "--json")
+        out = self.agent_bay("worktrees", "inventory", "--json")
         self.assertNotIn("SECRET_VALUE_DO_NOT_PRINT", out)
         rows = {Path(r["path"]).name: r for r in json.loads(out)["rows"]}
         self.assertEqual(rows["app-wt-plain"]["class"], "ignored_files")
         self.assertIn(".env", rows["app-wt-plain"]["ignored_unsafe"])
         self.assertIn(".env", rows["app-wt-plain"]["command"])
         self.assertEqual(rows["app-wt-kept"]["class"], "removable")
-        out = self.agent_ops("worktrees", "cleanup", "--apply")
+        out = self.agent_bay("worktrees", "cleanup", "--apply")
         self.assertNotIn("SECRET_VALUE_DO_NOT_PRINT", out)
         self.assertTrue((self.wt["plain"] / ".env").exists(), out)
         self.assertFalse(self.wt["kept"].exists(), out)

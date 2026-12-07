@@ -7,9 +7,9 @@ import time
 import urllib.parse
 import urllib.request
 
-from agent_ops.providers import pick
-from agent_ops.providers.gitlab import keychain_secret
-from agent_ops.util import sh
+from agent_bay.providers import pick
+from agent_bay.providers.gitlab import keychain_secret
+from agent_bay.util import sh
 
 
 class GitHub:

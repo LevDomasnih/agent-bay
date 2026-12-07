@@ -9,9 +9,9 @@ from unittest import mock
 
 from helpers import ROOT, IsolatedConfig
 
-from agent_ops import i18n, providers
-from agent_ops.providers.github import GitHub
-from agent_ops.providers.gitlab import GitLab
+from agent_bay import i18n, providers
+from agent_bay.providers.github import GitHub
+from agent_bay.providers.gitlab import GitLab
 
 
 class Catalogs(unittest.TestCase):
@@ -21,7 +21,7 @@ class Catalogs(unittest.TestCase):
 
     def test_every_key_used_in_code_exists(self):
         used = set()
-        for f in (ROOT / "agent_ops").rglob("*.py"):
+        for f in (ROOT / "agent_bay").rglob("*.py"):
             used |= set(re.findall(r'\bt\("([a-z_]+\.[a-z_.]+)"', f.read_text()))
         dynamic = {k for k in i18n.EN if k.startswith(("class.", "limiter."))}
         self.assertEqual(used - set(i18n.EN), set())
@@ -61,23 +61,23 @@ class States(unittest.TestCase):
             self.assertEqual(gh.lookup("octo/app", "x")["state"], "error")
 
     def test_gitlab_without_token(self):
-        gl = GitLab({"host": "git.example.com", "token_env": "AGENT_OPS_TEST_NO_SUCH_TOKEN"})
+        gl = GitLab({"host": "git.example.com", "token_env": "AGENT_BAY_TEST_NO_SUCH_TOKEN"})
         self.assertEqual(gl.lookup("g/p", "b")["state"], "error")
 
 
 class Mcp(unittest.TestCase):
     def test_tools_resource_and_prompts(self):
         try:
-            from agent_ops import mcp_server
+            from agent_bay import mcp_server
             server = mcp_server.build_server()
         except ImportError:
-            self.skipTest("mcp SDK not installed (pip install 'agent-ops[mcp]')")
+            self.skipTest("mcp SDK not installed (pip install 'agent-bay[mcp]')")
         with IsolatedConfig(""):
             names = {tool.name for tool in asyncio.run(server.list_tools())}
             self.assertEqual(names, {"capacity", "worktree_inventory", "worktree_register", "worktree_cleanup",
                                      "base_status", "base_sync", "base_link", "base_unlink"})
             resources = {str(r.uri) for r in asyncio.run(server.list_resources())}
-            self.assertIn("agent-ops://capacity", resources)
+            self.assertIn("agent-bay://capacity", resources)
             prompts = {p.name for p in asyncio.run(server.list_prompts())}
             self.assertIn("before_launching_agents", prompts)
             res = asyncio.run(server.call_tool("worktree_cleanup", {"apply": True}))

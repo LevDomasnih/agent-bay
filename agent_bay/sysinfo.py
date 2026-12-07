@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from agent_ops.util import sh
+from agent_bay.util import sh
 
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")

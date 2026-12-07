@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run agent-ops from a checkout under nice, so inventory (git status + du on many worktrees) and base
-# preparation do not fight the agents. Installed with pip, the `agent-ops` entry point does the same work.
+# Deprecated: agent-ops is the name of agent-bay before 0.3. Kept so existing paths such as
+# ~/.claude/skills/agent-ops/scripts/agent-ops keep working; use scripts/agent-bay instead.
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd -P)"
 exec nice -n 10 python3 "$here/agent_ops.py" "$@"

@@ -23,7 +23,7 @@ http_workers = 4
 
 [general]
 decider = "the lead"   # who decides
-state_dir = "~/.state/agent-ops"
+state_dir = "~/.state/agent-bay"
 
 [bases.web]
 repo = "~/src/web"
@@ -74,8 +74,8 @@ class ConfigCompat(unittest.TestCase):
             self.assertEqual(c.settings.providers.get("gitlab"), None)
 
     def test_env_overrides(self):
-        with IsolatedConfig(V1, AGENT_OPS_GITLAB_HOST="", AGENT_OPS_GITLAB_API_URL="",
-                            AGENT_OPS_WORKTREES_ROOTS="/a:/b", AGENT_OPS_LANG="en") as c:
+        with IsolatedConfig(V1, AGENT_BAY_GITLAB_HOST="", AGENT_BAY_GITLAB_API_URL="",
+                            AGENT_BAY_WORKTREES_ROOTS="/a:/b", AGENT_BAY_LANG="en") as c:
             self.assertNotIn("gitlab", c.settings.providers)
             self.assertEqual([str(r) for r in c.settings.roots], ["/a", "/b"])
             self.assertEqual(c.settings.lang, "en")

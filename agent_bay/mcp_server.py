@@ -1,4 +1,4 @@
-"""MCP server (stdio): agent-ops as tools an agent can call. Needs `pip install 'agent-ops[mcp]'` (Python 3.10+).
+"""MCP server (stdio): agent-bay as tools an agent can call. Needs `pip install 'agent-bay[mcp]'` (Python 3.10+).
 
 stdout belongs to the protocol: everything here returns data, progress goes to stderr.
 """
@@ -7,11 +7,11 @@ import sys
 import threading
 from typing import Any, List, Optional
 
-from agent_ops import bases, capacity, config, providers, worktrees
-from agent_ops.i18n import t
-from agent_ops.util import gb
+from agent_bay import bases, capacity, config, providers, worktrees
+from agent_bay.i18n import t
+from agent_bay.util import gb
 
-INSTRUCTIONS = """agent-ops reports machine capacity for parallel coding agents and keeps git worktrees tidy.
+INSTRUCTIONS = """agent-bay reports machine capacity for parallel coding agents and keeps git worktrees tidy.
 
 When to call what:
 - Before starting one or more subagents or a heavy command (build, full test run, install): `capacity`.
@@ -63,7 +63,7 @@ def build_server():
         from mcp.server import MCPServer as Server  # SDK 2.x
     except ImportError:
         from mcp.server.fastmcp import FastMCP as Server  # SDK 1.x
-    mcp = Server("agent-ops", instructions=INSTRUCTIONS)
+    mcp = Server("agent-bay", instructions=INSTRUCTIONS)
 
     @mcp.tool(name="capacity")
     def capacity_tool(top: int = 8, include_processes: bool = True) -> dict[str, Any]:
@@ -170,7 +170,7 @@ def build_server():
             _refresh()
             return _captured(bases.unlink, worktree)
 
-    @mcp.resource("agent-ops://capacity", mime_type="application/json")
+    @mcp.resource("agent-bay://capacity", mime_type="application/json")
     def capacity_resource() -> str:
         """Current capacity verdict with the top consumers."""
         with _lock:
@@ -180,7 +180,7 @@ def build_server():
     @mcp.prompt()
     def before_launching_agents(count: str = "1") -> str:
         """Check whether the machine can take more agents before starting them."""
-        return (f"Before starting {count} agent(s): call the agent-ops `capacity` tool. If slots is lower "
+        return (f"Before starting {count} agent(s): call the agent-bay `capacity` tool. If slots is lower "
                 "than the number you want, start only that many. If slots is 0 or state is overloaded, start "
                 "nothing: tell the user which owners use the most CPU/memory and suggest what to stop.")
 

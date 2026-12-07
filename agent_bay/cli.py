@@ -1,12 +1,12 @@
-"""Command line: agent-ops capacity | worktrees ... | base ... | hook | install-hooks | mcp | config."""
+"""Command line: agent-bay capacity | worktrees ... | base ... | hook | install-hooks | mcp | config."""
 import argparse
 import json
 import os
 import sys
 
-from agent_ops import __version__, config, sysinfo
-from agent_ops.i18n import t
-from agent_ops.util import gb, rel
+from agent_bay import __version__, config, sysinfo
+from agent_bay.i18n import t
+from agent_bay.util import gb, rel
 
 
 def _limiter(lim):
@@ -15,7 +15,7 @@ def _limiter(lim):
 
 # --------------------------------------------------------------------------------------------
 def cmd_capacity(a):
-    from agent_ops import capacity
+    from agent_bay import capacity
     res = capacity.measure(with_procs=not a.no_procs, top=a.top)
     if a.json:
         json.dump(res, sys.stdout, ensure_ascii=False, indent=1)
@@ -45,7 +45,7 @@ def cmd_capacity(a):
 
 # --------------------------------------------------------------------------------------------
 def print_summary(data, top=10):
-    from agent_ops.worktrees import CLASS_ORDER, class_label
+    from agent_bay.worktrees import CLASS_ORDER, class_label
     S = config.get()
     s = data["summary"]
     cl = s["classes"]
@@ -69,7 +69,7 @@ def print_summary(data, top=10):
 
 
 def cmd_inventory(a):
-    from agent_ops import worktrees
+    from agent_bay import worktrees
     data = worktrees.inventory(use_cache=not a.no_cache)
     if a.json:
         json.dump(data, sys.stdout, ensure_ascii=False, indent=1)
@@ -86,7 +86,7 @@ def cmd_inventory(a):
 
 
 def cmd_register(a):
-    from agent_ops import worktrees
+    from agent_bay import worktrees
     try:
         rec, warnings = worktrees.register(a.path, task=a.task, by=a.by, note=a.note)
     except ValueError as e:
@@ -100,7 +100,7 @@ def cmd_register(a):
 
 
 def cmd_cleanup(a):
-    from agent_ops import worktrees
+    from agent_bay import worktrees
     S = config.get()
     data = worktrees.inventory(use_cache=not a.no_cache)
     p = worktrees.plan(data)
@@ -139,7 +139,7 @@ def cmd_cleanup(a):
 
 # --------------------------------------------------------------------------------------------
 def cmd_base_sync(a):
-    from agent_ops import bases
+    from agent_bay import bases
     try:
         sys.stdout.reconfigure(line_buffering=True)  # live progress when piped to a log
     except AttributeError:
@@ -148,17 +148,17 @@ def cmd_base_sync(a):
 
 
 def cmd_base_link(a):
-    from agent_ops import bases
+    from agent_bay import bases
     return bases.link(a.worktree, a.base, allow_online=a.allow_online)
 
 
 def cmd_base_unlink(a):
-    from agent_ops import bases
+    from agent_bay import bases
     return bases.unlink(a.worktree)
 
 
 def cmd_base_status(a):
-    from agent_ops import bases
+    from agent_bay import bases
     st = bases.status()
     if a.json:
         json.dump(st, sys.stdout, ensure_ascii=False, indent=1)
@@ -167,7 +167,7 @@ def cmd_base_status(a):
     if not st:
         print(t("base.none", path=config.get().path))
         return 0
-    from agent_ops.util import tilde
+    from agent_bay.util import tilde
     for b in st:
         print(t("base.status_line", name=b["name"], dir=tilde(b["dir"]), head=(b["head"] or "-")[:10],
                 ref=b["ref"], tip=(b["ref_sha"] or "-")[:10], synced=b["synced"] or "-",
@@ -184,12 +184,12 @@ def cmd_base_status(a):
 
 # --------------------------------------------------------------------------------------------
 def cmd_hook(a):
-    from agent_ops import hooks
+    from agent_bay import hooks
     return hooks.main(a.event)
 
 
 def cmd_install_hooks(a):
-    from agent_ops import hooks
+    from agent_bay import hooks
     if a.apply or a.remove:
         path = hooks.settings_path(a.scope, a.project_dir)
         try:
@@ -209,7 +209,7 @@ def cmd_install_hooks(a):
 
 
 def cmd_mcp(a):
-    from agent_ops import mcp_server
+    from agent_bay import mcp_server
     return mcp_server.main()
 
 
@@ -245,10 +245,10 @@ def cmd_config_migrate(a):
 
 
 # --------------------------------------------------------------------------------------------
-def parser():
-    ap = argparse.ArgumentParser(prog="agent-ops", description="Machine capacity for parallel coding agents, "
+def parser(prog="agent-bay"):
+    ap = argparse.ArgumentParser(prog=prog, description="Machine capacity for parallel coding agents, "
                                  "git worktree hygiene and shared dependency bases.")
-    ap.add_argument("--version", action="version", version=f"agent-ops {__version__}")
+    ap.add_argument("--version", action="version", version=f"agent-bay {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("capacity", help="how many more agents fit, and who loads the machine")
@@ -305,13 +305,13 @@ def parser():
     g = ih.add_mutually_exclusive_group()
     g.add_argument("--print", action="store_true", help="print the settings.json fragment (default)")
     g.add_argument("--apply", action="store_true", help="merge into settings.json (backup first)")
-    g.add_argument("--remove", action="store_true", help="remove agent-ops hooks from settings.json")
+    g.add_argument("--remove", action="store_true", help="remove agent-bay hooks from settings.json")
     ih.add_argument("--scope", choices=("user", "project", "local"), default="user")
     ih.add_argument("--project-dir", help="project root for --scope project/local (default: cwd)")
-    ih.add_argument("--command", help="command prefix to call agent-ops (default: detected)")
+    ih.add_argument("--command", help="command prefix to call agent-bay (default: detected)")
     ih.set_defaults(fn=cmd_install_hooks)
 
-    m = sub.add_parser("mcp", help="run the MCP server on stdio (pip install 'agent-ops[mcp]')")
+    m = sub.add_parser("mcp", help="run the MCP server on stdio (pip install 'agent-bay[mcp]')")
     m.set_defaults(fn=cmd_mcp)
 
     cf = sub.add_parser("config", help="show or migrate the configuration")
@@ -320,21 +320,31 @@ def parser():
     x.set_defaults(fn=cmd_config_show)
     x = cs.add_parser("migrate", help="rewrite an old config to the current format (dry run by default)")
     x.add_argument("--apply", action="store_true", help="write it, keeping a .bak-<time> copy")
-    x.add_argument("--path", help="config file (default: $AGENT_OPS_CONFIG or ~/.config/agent-ops/config.toml)")
+    x.add_argument("--path", help="config file (default: $AGENT_BAY_CONFIG or ~/.config/agent-bay/config.toml;"
+                                  " the old ~/.config/agent-ops/config.toml while the new one does not exist)")
     x.set_defaults(fn=cmd_config_migrate)
     return ap
 
 
-def main(argv=None):
-    a = parser().parse_args(argv)
+def main(argv=None, prog="agent-bay"):
+    a = parser(prog).parse_args(argv)
     if a.cmd == "hook":
         sys.exit(cmd_hook(a))      # fail open, even on a broken config or an unsupported OS
     if not sysinfo.supported() and a.cmd not in ("config", "install-hooks"):
-        print(f"agent-ops: {sys.platform} is not supported (macOS and Linux only)", file=sys.stderr)
+        print(f"agent-bay: {sys.platform} is not supported (macOS and Linux only)", file=sys.stderr)
         sys.exit(2)
     try:
         config.get()
     except config.ConfigError as e:
-        print(f"agent-ops: {e}", file=sys.stderr)
+        print(f"agent-bay: {e}", file=sys.stderr)
         sys.exit(2)
     sys.exit(a.fn(a))
+
+
+def main_legacy(argv=None):
+    """`agent-ops`: the command name before 0.3, kept as a deprecated alias of `agent-bay`.
+    The notice goes to stderr of a terminal only: hook and MCP callers and agents parsing output see nothing new."""
+    args = sys.argv[1:] if argv is None else argv
+    if sys.stderr.isatty() and not (args and args[0] in ("hook", "mcp")):
+        print(t("cli.deprecated_alias"), file=sys.stderr)
+    main(argv, prog="agent-ops")

@@ -1,11 +1,15 @@
-"""Configuration: built-in defaults < config file < AGENT_OPS_<SECTION>_<KEY> environment variables.
+"""Configuration: built-in defaults < config file < AGENT_BAY_<SECTION>_<KEY> environment variables.
+
+agent-bay was called agent-ops before 0.3. The old names keep working: AGENT_OPS_* variables are read when
+the AGENT_BAY_* one is not set, ~/.config/agent-ops/config.toml is read while ~/.config/agent-bay/config.toml
+does not exist (with a one-time notice), and existing agent-ops state/cache dirs stay in use.
 
 Config format versions:
   1 (agent-ops 0.1)  [gitlab] ..., [bases.x] commands = [...], output in Russian only
   2 (current)        [providers.gitlab] / [providers.github], [bases.x] preset + prepare = [...],
                      [general] lang, [hooks]
 A version-1 file keeps working unchanged (it is read with lang = "ru");
-`agent-ops config migrate --apply` rewrites it to version 2 and keeps a backup.
+`agent-bay config migrate --apply` rewrites it to version 2 and keeps a backup.
 """
 import copy
 import json
@@ -20,16 +24,37 @@ CONFIG_VERSION = 2
 HOME = Path.home()
 
 
-def _xdg(var, fallback):
+NAME = "agent-bay"
+LEGACY_NAME = "agent-ops"                 # the name before 0.3
+ENV_PREFIX = "AGENT_BAY_"
+LEGACY_ENV_PREFIX = "AGENT_OPS_"
+
+
+def getenv(name, environ=None):
+    """Environment variable AGENT_BAY_<X>, falling back to the pre-rename AGENT_OPS_<X>."""
+    environ = os.environ if environ is None else environ
+    v = environ.get(name)
+    if v is None and name.startswith(ENV_PREFIX):
+        v = environ.get(LEGACY_ENV_PREFIX + name[len(ENV_PREFIX):])
+    return v
+
+
+def _xdg(var, home_rel):
+    """$<var>/agent-bay (else ~/<home_rel>/agent-bay); an existing agent-ops dir there is kept in use
+    while the agent-bay one does not exist, so an upgrade does not lose the registry, caches or bases."""
     v = os.environ.get(var)
-    return str(Path(v) / "agent-ops") if v else fallback
+    parent = Path(v) if v else HOME / home_rel
+    new, old = parent / NAME, parent / LEGACY_NAME
+    if not new.exists() and old.is_dir():
+        return str(old)
+    return str(new)
 
 
 DEFAULTS = {
     "general": {
         "lang": "en",                     # output language: en | ru
         "decider": "",                    # who decides on non-safe worktrees; empty = "the owner"
-        "state_dir": _xdg("XDG_STATE_HOME", "~/.local/state/agent-ops"),
+        "state_dir": _xdg("XDG_STATE_HOME", ".local/state"),
         "config_version": CONFIG_VERSION,
     },
     "worktrees": {
@@ -126,15 +151,31 @@ PRESETS = {
                     "prepare": ["python3 -m venv .venv",
                                 "if [ -f requirements.txt ]; then .venv/bin/pip install -q -r requirements.txt; fi"]},
 }
-CACHE_DIR = _xdg("XDG_CACHE_HOME", "~/.cache/agent-ops")
+CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache")
 
 
 class ConfigError(Exception):
     pass
 
 
+def default_config_path():
+    return HOME / ".config" / NAME / "config.toml"
+
+
+def legacy_config_path():
+    return HOME / ".config" / LEGACY_NAME / "config.toml"
+
+
 def config_path():
-    return Path(os.environ.get("AGENT_OPS_CONFIG") or (HOME / ".config" / "agent-ops" / "config.toml")).expanduser()
+    """$AGENT_BAY_CONFIG (or $AGENT_OPS_CONFIG), else ~/.config/agent-bay/config.toml; while only the
+    pre-rename ~/.config/agent-ops/config.toml exists, that one."""
+    env = getenv("AGENT_BAY_CONFIG")
+    if env:
+        return Path(env).expanduser()
+    new, old = default_config_path(), legacy_config_path()
+    if not new.exists() and old.exists():
+        return old
+    return new
 
 
 # --------------------------------------------------------------------------------------------
@@ -301,26 +342,26 @@ def build(data, environ=None, warn=None):
             providers[name] = dict(copy.deepcopy(defaults), **{k: v for k, v in prov[name].items() if k in defaults})
 
     def env(key):
-        return environ.get(key)
+        return getenv(key, environ)
 
     for s in ("general", "worktrees", "capacity", "hooks"):
         for k in list(cfg[s]):
-            raw = env(f"AGENT_OPS_{s.upper()}_{k.upper()}")
+            raw = env(f"AGENT_BAY_{s.upper()}_{k.upper()}")
             if raw is not None:
                 try:
                     cfg[s][k] = _coerce(raw, DEFAULTS[s][k])
                 except ValueError:
                     if warn:
-                        warn(f"cannot parse AGENT_OPS_{s.upper()}_{k.upper()}")
-    if env("AGENT_OPS_LANG"):
-        cfg["general"]["lang"] = env("AGENT_OPS_LANG")
+                        warn(f"cannot parse AGENT_BAY_{s.upper()}_{k.upper()}")
+    if env("AGENT_BAY_LANG"):
+        cfg["general"]["lang"] = env("AGENT_BAY_LANG")
     for k, d in PROVIDER_COMMON.items():
-        raw = env(f"AGENT_OPS_PROVIDERS_{k.upper()}")
+        raw = env(f"AGENT_BAY_PROVIDERS_{k.upper()}")
         if raw:
             providers[k] = _coerce(raw, d)
     for name, defaults in PROVIDER_DEFAULTS.items():
         for k, d in defaults.items():
-            raw = env(f"AGENT_OPS_{name.upper()}_{k.upper()}")
+            raw = env(f"AGENT_BAY_{name.upper()}_{k.upper()}")
             if raw is not None:
                 providers.setdefault(name, copy.deepcopy(defaults))[k] = _coerce(raw, d)
     for name in list(PROVIDER_DEFAULTS):
@@ -391,10 +432,34 @@ _settings = None
 
 
 def _stderr(msg):
-    print(f"agent-ops: {msg}", file=sys.stderr)
+    print(f"agent-bay: {msg}", file=sys.stderr)
+
+
+LEGACY_NOTICE = {
+    "en": "reading the old config {old} (agent-ops is now agent-bay); move it: mkdir -p {new_dir} && mv {old} {new}"
+          " (this notice is shown once)",
+    "ru": "читаю старый конфиг {old} (agent-ops теперь называется agent-bay); перенеси его: mkdir -p {new_dir}"
+          " && mv {old} {new} (сообщение разовое)",
+}
+
+
+def _legacy_notice(settings, warn):
+    """Tell once (a marker in the state dir) that the pre-rename config file is in use."""
+    marker = settings.state / "legacy-config-notice"
+    try:
+        if marker.exists():
+            return
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{settings.path}\n")
+    except OSError:
+        return
+    if warn:
+        new = default_config_path()
+        warn(LEGACY_NOTICE[settings.lang].format(old=settings.path, new=new, new_dir=new.parent))
 
 
 def load(path=None, warn=_stderr):
+    resolved = path is None
     path = Path(path) if path else config_path()
     try:
         text = path.read_text()
@@ -406,7 +471,10 @@ def load(path=None, warn=_stderr):
             data = parse_toml(text)
         except ConfigError as e:
             raise ConfigError(f"{path}: {e}") from e
-    return Settings(build(data, warn=warn), path)
+    settings = Settings(build(data, warn=warn), path)
+    if resolved and text is not None and path == legacy_config_path() and not getenv("AGENT_BAY_CONFIG"):
+        _legacy_notice(settings, warn)
+    return settings
 
 
 def get():

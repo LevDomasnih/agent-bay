@@ -43,7 +43,7 @@ SECRET = "s3cr3t-value-never-printed"
 
 class InstallModeBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-ops-inst-")))
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-bay-inst-")))
         self.root = self.tmp / "root"
         self.root.mkdir()
         self.genv = dict(os.environ, **GIT_ENV)
@@ -87,9 +87,9 @@ env = ["MY_TOKEN=${{TEST_SECRET}}"]
         subprocess.run(["chmod", "-R", "u+w", str(self.tmp)])
         subprocess.run(["rm", "-rf", str(self.tmp)])
 
-    def agent_ops(self, *args):
-        env = dict(self.genv, AGENT_OPS_CONFIG=str(self.config), AGENT_OPS_WORKTREES_ROOTS=str(self.root),
-                   AGENT_OPS_GENERAL_STATE_DIR=str(self.tmp / "state"), AGENT_OPS_LANG="en")
+    def agent_bay(self, *args):
+        env = dict(self.genv, AGENT_BAY_CONFIG=str(self.config), AGENT_BAY_WORKTREES_ROOTS=str(self.root),
+                   AGENT_BAY_GENERAL_STATE_DIR=str(self.tmp / "state"), AGENT_BAY_LANG="en")
         p = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.tmp, env=env, capture_output=True,
                            text=True)
         self.assertNotIn(SECRET, p.stdout + p.stderr)
@@ -107,17 +107,17 @@ env = ["MY_TOKEN=${{TEST_SECRET}}"]
             self.assertTrue(c.settings.bases["a"]["store_dir"].endswith("/stores/a"))
 
     def test_link_installs_real_dirs_from_the_store(self):
-        p = self.agent_ops("base", "link", str(self.wt))          # store not filled yet
+        p = self.agent_bay("base", "link", str(self.wt))          # store not filled yet
         self.assertEqual(p.returncode, 1)
         self.assertIn("base sync app", p.stderr)
         self.assertFalse(os.path.lexists(self.wt / "node_modules"))
 
-        self.assertEqual(self.agent_ops("base", "sync", "app").returncode, 0)
+        self.assertEqual(self.agent_bay("base", "sync", "app").returncode, 0)
         self.assertTrue((self.store / "pkg-v1").exists())        # the base filled its own store
-        st = json.loads(self.agent_ops("base", "status", "--json").stdout)[0]
+        st = json.loads(self.agent_bay("base", "status", "--json").stdout)[0]
         self.assertEqual((st["mode"], st["store_ready"]), ("install", True))
 
-        p = self.agent_ops("base", "link", str(self.wt))
+        p = self.agent_bay("base", "link", str(self.wt))
         self.assertEqual(p.returncode, 0, p.stderr)
         for x in ("node_modules", ".nuxt"):
             self.assertTrue((self.wt / x).is_dir() and not (self.wt / x).is_symlink(), x)
@@ -127,32 +127,32 @@ env = ["MY_TOKEN=${{TEST_SECRET}}"]
         self.assertIn("install --frozen-lockfile --offline --store-dir", call)
         self.assertIn(str(self.store), call)
 
-        p = self.agent_ops("base", "unlink", str(self.wt))       # nothing to remove in install mode
+        p = self.agent_bay("base", "unlink", str(self.wt))       # nothing to remove in install mode
         self.assertEqual(p.returncode, 0)
         self.assertIn("install mode", p.stdout)
         self.assertTrue((self.wt / "node_modules").is_dir())
         self.assertEqual(run("git", "-C", str(self.wt), "status", "--porcelain"), "")
 
     def test_missing_package_fails_offline_with_a_hint(self):
-        self.agent_ops("base", "sync", "app")
+        self.agent_bay("base", "sync", "app")
         (self.wt / "lock.txt").write_text("v2\n")                 # a new dependency in the branch
-        p = self.agent_ops("base", "link", str(self.wt))
+        p = self.agent_bay("base", "link", str(self.wt))
         self.assertEqual(p.returncode, 1)
         self.assertIn("lacks packages", p.stderr)
         self.assertIn("base sync app", p.stderr)
         self.assertIn("--allow-online", p.stderr)
         self.assertNotIn("--prefer-offline", self.calls.read_text())   # no silent online retry
 
-        p = self.agent_ops("base", "link", str(self.wt), "--allow-online")
+        p = self.agent_bay("base", "link", str(self.wt), "--allow-online")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("--prefer-offline", self.wt_calls()[-1])
         self.assertTrue((self.store / "pkg-v2").exists())
 
     def test_old_symlinks_are_replaced_and_base_is_untouched(self):
-        self.agent_ops("base", "sync", "app")
+        self.agent_bay("base", "sync", "app")
         os.symlink(self.base_dir / "node_modules", self.wt / "node_modules")   # left from link mode
         before = sorted(os.listdir(self.base_dir / "node_modules"))
-        p = self.agent_ops("base", "link", str(self.wt))
+        p = self.agent_bay("base", "link", str(self.wt))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((self.wt / "node_modules").is_symlink())
         self.assertEqual(sorted(os.listdir(self.base_dir / "node_modules")), before)
@@ -160,7 +160,7 @@ env = ["MY_TOKEN=${{TEST_SECRET}}"]
 
     def test_yarn_is_not_supported_without_install_command(self):
         self.write_config('package_manager = "yarn"\nmode = "install"')
-        p = self.agent_ops("base", "link", str(self.wt))
+        p = self.agent_bay("base", "link", str(self.wt))
         self.assertEqual(p.returncode, 2)
         self.assertIn("not supported", p.stderr)
         self.assertIn("install_command", p.stderr)

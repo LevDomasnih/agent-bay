@@ -11,9 +11,9 @@ from unittest import mock
 
 from helpers import ROOT, IsolatedConfig
 
-from agent_ops import capacity, config, hooks
+from agent_bay import capacity, config, hooks
 
-SHIM = ROOT / "scripts" / "agent_ops.py"
+SHIM = ROOT / "scripts" / "agent_bay.py"
 
 
 def snap(slots, state="available", limiter="cpu"):
@@ -69,7 +69,7 @@ class Signals(unittest.TestCase):
             self.assertIn("overloaded", over["hookSpecificOutput"]["additionalContext"])
 
     def test_tampered_base_is_reported_once_per_change(self):
-        from agent_ops import bases
+        from agent_bay import bases
         bad = [{"name": "web", "changed": ["node_modules/node_modules"], "changed_count": 1}]
         with IsolatedConfig(""), mock.patch.object(bases, "tampered", return_value=bad):
             first = self.run_sig(snap(3), 0)
@@ -89,7 +89,7 @@ class Signals(unittest.TestCase):
 class InstallHooks(unittest.TestCase):
     def test_merge_is_idempotent_and_keeps_foreign_hooks(self):
         with IsolatedConfig(""):
-            frag = hooks.fragment("agent-ops")
+            frag = hooks.fragment("agent-bay")
             current = {"model": "x", "hooks": {"PreToolUse": [
                 {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-guard.sh"}]}]}}
             once = hooks.merge(current, frag)
@@ -100,20 +100,26 @@ class InstallHooks(unittest.TestCase):
             removed = hooks.merge(once, frag, remove=True)
             self.assertEqual(removed, current)
 
+    def test_merge_replaces_hooks_installed_under_the_old_name(self):
+        with IsolatedConfig(""):
+            old = hooks.merge({}, hooks.fragment("/opt/agent-ops/scripts/agent-ops"))
+            new = hooks.merge(old, hooks.fragment("agent-bay"))
+            self.assertEqual(new, hooks.merge({}, hooks.fragment("agent-bay")))
+
     def test_apply_writes_backup(self):
         with IsolatedConfig("") as c:
             path = c.tmp / "settings.json"
             path.write_text('{"theme": "dark"}\n')
-            res = hooks.apply_settings(path, prefix="agent-ops")
+            res = hooks.apply_settings(path, prefix="agent-bay")
             self.assertTrue(res["changed"])
             self.assertEqual(json.loads(Path(res["backup"]).read_text()), {"theme": "dark"})
             data = json.loads(path.read_text())
             self.assertEqual(data["theme"], "dark")
             self.assertEqual(data["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task")
-            self.assertFalse(hooks.apply_settings(path, prefix="agent-ops")["changed"])
+            self.assertFalse(hooks.apply_settings(path, prefix="agent-bay")["changed"])
             path.write_text("{broken")
             with self.assertRaises(ValueError):
-                hooks.apply_settings(path, prefix="agent-ops")
+                hooks.apply_settings(path, prefix="agent-bay")
 
 
 class FailOpen(unittest.TestCase):

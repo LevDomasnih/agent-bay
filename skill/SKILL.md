@@ -1,17 +1,21 @@
 ---
-name: agent-ops
+name: agent-bay
 description: Machine capacity for parallel coding agents and git worktree hygiene (capacity, worktree inventory/cleanup, shared dependency bases). Use before starting agents ("how many agents can I run", "can I start another agent", «сколько агентов можно», «можно ещё агента?»), when the machine is slow ("laptop is slow", "who is loading the machine", «ноут тормозит», «кто грузит мак»), when asked to clean up worktrees ("clean up worktrees", "how much space do worktrees take", "whose worktree is this", «почисти worktree», «сколько места занимают worktree», «какой worktree чей»), and when briefing an agent (worktree registration and light mode from agent-rules.md).
 ---
 
-# agent-ops
+# agent-bay
 
-All commands go through the wrapper (it runs under `nice -n 10`). Settings live in
-`~/.config/agent-ops/config.toml` (roots, MR/PR providers, capacity thresholds, bases); without a file
+All commands go through the wrapper `scripts/agent-bay` in this skill's base directory (it runs under
+`nice -n 10`); with a uv/pipx install the `agent-bay` command does the same. Settings live in
+`~/.config/agent-bay/config.toml` (roots, MR/PR providers, capacity thresholds, bases); without a file
 the defaults apply. If the MCP server or the hooks are installed, prefer them: the tools have the same
 names (`capacity`, `worktree_inventory`, `worktree_cleanup`, `base_link`, ...).
 
+Installed before the rename (skill dir `agent-ops`)? Everything works the same: the old wrapper
+`scripts/agent-ops` and the old config `~/.config/agent-ops/config.toml` are still read.
+
 ```bash
-A=~/.claude/skills/agent-ops/scripts/agent-ops
+A=~/.claude/skills/agent-bay/scripts/agent-bay   # = <this skill's base directory>/scripts/agent-bay
 $A capacity                      # "room for +N agents (limit: ...)" + top processes and who owns them
 $A capacity --json               # the same as structured data
 $A worktrees inventory           # summary, classes, top 10 by size; JSON in <state_dir>/inventory.json
@@ -35,8 +39,9 @@ $A base link <worktree>          # install mode: offline install from the base's
   builds and full test runs (see agent-rules.md).
 - **"Clean up worktrees"**: `cleanup` (dry), show the human the summary and the "to decide" list.
   Run `--apply` only after their yes.
-- **Briefing an agent**: paste `agent-rules.md`; the agent registers its worktree and takes
-  dependencies through `base link`.
+- **Briefing an agent**: paste `agent-rules.md` with `agent-bay` replaced by the full wrapper path
+  (`$A`) unless `agent-bay` is on PATH; the agent registers its worktree and takes dependencies
+  through `base link`.
 - **Bases**: `[bases.<name>]` in the config; run `base sync` in a quiet moment (`capacity` > 0); it
   runs under nice and with a lock. A base is always protected from `cleanup` (class `base`), its
   linked dirs are read-only after sync, and `base status` reports files changed after the sync.

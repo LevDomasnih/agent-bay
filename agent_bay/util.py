@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from agent_ops import config
+from agent_bay import config
 
 HOME = Path.home()
 GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_OPTIONAL_LOCKS="0")
