@@ -1,0 +1,52 @@
+name: Release
+
+# Publishes to PyPI when a version tag (v0.3.0, ...) is pushed. Uses PyPI trusted publishing (OIDC):
+# no API token is stored in the repo. One-time setup on pypi.org: add a trusted publisher for this
+# repository with workflow "release.yml" and environment "pypi".
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Tag matches the package version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' agent_bay/__init__.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match agent_bay.__version__ $version" >&2
+            exit 1
+          fi
+      - name: Tests
+        run: |
+          uv venv -p 3.12 .venv
+          uv pip install -p .venv -e '.[mcp]'
+          .venv/bin/python -m unittest discover -s tests
+      - name: Build sdist and wheel
+        run: uv build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/agent-bay/
+    permissions:
+      id-token: write   # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
