@@ -13,9 +13,9 @@ worktrees they leave behind without losing work.**
 [Русская версия](README.ru.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif">
-  <img alt="agent-bay capacity: room for +2 agents (limit: memory), top processes and the worktrees and agent sessions they belong to" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/capacity-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/capacity-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/capacity-light.gif">
+  <img alt="agent-bay capacity: room for +2 agents (limit: memory), top processes and the worktrees and agent sessions they belong to" src="docs/demo/gifs/capacity-light.gif" width="100%">
 </picture>
 
 ## Why
@@ -271,9 +271,9 @@ sequenceDiagram
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif">
-  <img alt="A scripted agent session starts three subagents; the agent-bay hook lets two through and asks before the third because the machine is full" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/agent-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/agent-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/agent-light.gif">
+  <img alt="A scripted agent session starts three subagents; the agent-bay hook lets two through and asks before the third because the machine is full" src="docs/demo/gifs/agent-light.gif" width="100%">
 </picture>
 
 - **PreToolUse** on the subagent tool (`Agent|Task`): when no slot is free it answers `ask` (default)
@@ -344,9 +344,9 @@ dependency is the official [`mcp`](https://pypi.org/project/mcp/) SDK (1.x and 2
 ## Worktrees
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif">
-  <img alt="agent-bay worktrees inventory: every worktree classified as safe to remove, dirty, unpushed, ignored files or no MR, with sizes and dates" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/inventory-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/inventory-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/inventory-light.gif">
+  <img alt="agent-bay worktrees inventory: every worktree classified as safe to remove, dirty, unpushed, ignored files or no MR, with sizes and dates" src="docs/demo/gifs/inventory-light.gif" width="100%">
 </picture>
 
 ```mermaid
@@ -369,9 +369,9 @@ stateDiagram-v2
 `worktrees cleanup` is a dry run unless `--apply` is given:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif">
-  <img alt="agent-bay worktrees cleanup dry run: two worktrees and 1.1 GB would go; the rest is listed for a human with ready commands" src="https://raw.githubusercontent.com/LevDomasnih/agent-bay/main/docs/demo/gifs/cleanup-light.gif" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/gifs/cleanup-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/gifs/cleanup-light.gif">
+  <img alt="agent-bay worktrees cleanup dry run: two worktrees and 1.1 GB would go; the rest is listed for a human with ready commands" src="docs/demo/gifs/cleanup-light.gif" width="100%">
 </picture>
 
 The cleanup decision for each worktree, in order:
